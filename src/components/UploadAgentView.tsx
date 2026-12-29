@@ -43,9 +43,11 @@ interface UploadAgentViewProps {
   syncingAgent: boolean;
   syncFolderPath: string;
   connectedFolderName: string;
+  folderPermissionNeeded: boolean;
   lastSyncAtIso: string;
   onChangeSyncFolderPath: (path: string) => void;
   onConnectFolder: () => Promise<void>;
+  onDisconnectFolder: () => Promise<void>;
   onSaveDbToFolder: () => Promise<void>;
   onSyncAgent: () => Promise<void>;
   onIgnorePending: (reportId: string) => void;
@@ -85,9 +87,11 @@ export function UploadAgentView({
   syncingAgent,
   syncFolderPath,
   connectedFolderName,
+  folderPermissionNeeded,
   lastSyncAtIso,
   onChangeSyncFolderPath,
   onConnectFolder,
+  onDisconnectFolder,
   onSaveDbToFolder,
   onSyncAgent,
   onIgnorePending,
@@ -339,7 +343,11 @@ export function UploadAgentView({
             ) : (
               <FolderOpen className="w-4 h-4" />
             )}
-            {connectedFolderName ? 'Синхронизировать' : 'Подключить папку'}
+            {connectedFolderName
+              ? folderPermissionNeeded
+                ? 'Подтвердить доступ'
+                : 'Синхронизировать'
+              : 'Подключить папку'}
           </button>
         </div>
       </div>
@@ -361,7 +369,11 @@ export function UploadAgentView({
               type="button"
               onClick={onConnectFolder}
               disabled={!canPickFolder || syncingAgent}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] disabled:opacity-50 whitespace-nowrap"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg disabled:opacity-50 whitespace-nowrap ${
+                connectedFolderName
+                  ? 'bg-white border border-[#E5E7EB] text-[#111827] hover:bg-[#F8FAFC]'
+                  : 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+              }`}
             >
               <FolderOpen className="w-3.5 h-3.5" />
               {connectedFolderName ? 'Сменить папку' : 'Подключить папку синхронизации'}
@@ -372,10 +384,14 @@ export function UploadAgentView({
                   type="button"
                   onClick={onSyncAgent}
                   disabled={syncingAgent}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC] disabled:opacity-60 whitespace-nowrap"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg disabled:opacity-60 whitespace-nowrap ${
+                    folderPermissionNeeded
+                      ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                      : 'bg-white border border-[#E5E7EB] text-[#111827] hover:bg-[#F8FAFC]'
+                  }`}
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncingAgent ? 'animate-spin' : ''}`} />
-                  Синхронизировать сейчас
+                  {folderPermissionNeeded ? 'Подтвердить доступ и обновить' : 'Синхронизировать сейчас'}
                 </button>
                 <button
                   type="button"
@@ -383,6 +399,13 @@ export function UploadAgentView({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC] whitespace-nowrap"
                 >
                   Сохранить базу в папку
+                </button>
+                <button
+                  type="button"
+                  onClick={onDisconnectFolder}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-[#64748B] hover:text-red-600 rounded-lg whitespace-nowrap"
+                >
+                  Отключить
                 </button>
               </>
             )}
@@ -420,7 +443,9 @@ export function UploadAgentView({
         <div className="text-xs text-[#475569] flex flex-wrap items-center justify-between gap-2">
           <span>
             {connectedFolderName
-              ? `Подключена папка: ${connectedFolderName}${lastSyncAtIso ? ` · Обновлено ${new Date(lastSyncAtIso).toLocaleTimeString('ru-RU')}` : ''}`
+              ? folderPermissionNeeded
+                ? `Папка запомнена: ${connectedFolderName}. После обновления страницы браузер просит 1 клик по кнопке «Подтвердить доступ и обновить».`
+                : `Подключена папка: ${connectedFolderName}${lastSyncAtIso ? ` · Обновлено ${new Date(lastSyncAtIso).toLocaleTimeString('ru-RU')}` : ''}`
               : 'Папка пока не подключена — данные хранятся локально в этом браузере.'}
           </span>
           {!canPickFolder && (

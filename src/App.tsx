@@ -48,11 +48,15 @@ import {
   type ParsedReportResult,
 } from './lib/diagnostics';
 import {
+  clearFolderHandleFromIdb,
   createDefaultLocations,
+  ensureFolderPermission,
+  loadFolderHandleFromIdb,
   loadLocalState,
   pickSyncFolder,
   readSyncFolder,
   saveDbSnapshotToFolder,
+  saveFolderHandleToIdb,
   saveLocalState,
   supportsDirectoryPicker,
   writeCommandToFolder,
@@ -85,6 +89,8 @@ interface ToastState {
 }
 
 const IGNORED_REPORTS_KEY = 'kiberone_ignored_reports_v1';
+const PENDING_REPORTS_KEY = 'kiberone_pending_reports_v1';
+const LAST_SYNC_KEY = 'kiberone_last_sync_v1';
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -106,6 +112,42 @@ function saveIgnoredReportIds(ids: string[]): void {
     localStorage.setItem(IGNORED_REPORTS_KEY, JSON.stringify(ids.slice(-300)));
   } catch {
     // Ignore quota issues
+  }
+}
+
+function loadPendingReports(): PendingAgentReport[] {
+  try {
+    const raw = localStorage.getItem(PENDING_REPORTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PendingAgentReport[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingReports(reports: PendingAgentReport[]): void {
+  try {
+    localStorage.setItem(PENDING_REPORTS_KEY, JSON.stringify(reports));
+  } catch {
+    // Ignore quota issues
+  }
+}
+
+function loadLastSyncAt(): string {
+  try {
+    return localStorage.getItem(LAST_SYNC_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLastSyncAt(iso: string): void {
+  try {
+    if (iso) localStorage.setItem(LAST_SYNC_KEY, iso);
+    else localStorage.removeItem(LAST_SYNC_KEY);
+  } catch {
+    // Ignore
   }
 }
 
@@ -137,13 +179,14 @@ function DashboardApp() {
 
   const [selectedLaptopId, setSelectedLaptopId] = useState<string | null>(() => readHashLaptopId());
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const [pendingReports, setPendingReports] = useState<PendingAgentReport[]>([]);
+  const [pendingReports, setPendingReports] = useState<PendingAgentReport[]>(() => loadPendingReports());
   const [ignoredReportIds, setIgnoredReportIds] = useState<string[]>(() => loadIgnoredReportIds());
   const [syncingAgent, setSyncingAgent] = useState(false);
 
   const folderHandleRef = useRef<FolderHandleLike | null>(null);
   const [connectedFolderName, setConnectedFolderName] = useState('');
-  const [lastSyncAtIso, setLastSyncAtIso] = useState('');
+  const [folderPermissionNeeded, setFolderPermissionNeeded] = useState(false);
+  const [lastSyncAtIso, setLastSyncAtIso] = useState(() => loadLastSyncAt());
   const skipNextFolderSaveRef = useRef(false);
 
   // Filters & sorting on main view
@@ -207,15 +250,26 @@ function DashboardApp() {
     [locations, laptops, commands, activityLogs, snapshots, settings, syncFolderPath, updatedAtIso],
   );
 
+  const currentStateRef = useRef<PersistedState>(currentPersistedState);
+  currentStateRef.current = currentPersistedState;
+
   // Persist to localStorage automatically
   useEffect(() => {
     saveLocalState(currentPersistedState);
   }, [currentPersistedState]);
 
+  useEffect(() => {
+    savePendingReports(pendingReports);
+  }, [pendingReports]);
+
+  useEffect(() => {
+    saveLastSyncAt(lastSyncAtIso);
+  }, [lastSyncAtIso]);
+
   // Debounced auto-save of kiberone_db.json into connected Google Drive / Yandex.Disk folder
   useEffect(() => {
     const handle = folderHandleRef.current;
-    if (!handle) return;
+    if (!handle || folderPermissionNeeded) return;
     if (skipNextFolderSaveRef.current) {
       skipNextFolderSaveRef.current = false;
       return;
@@ -226,7 +280,7 @@ function DashboardApp() {
       });
     }, 600);
     return () => clearTimeout(timer);
-  }, [currentPersistedState]);
+  }, [currentPersistedState, folderPermissionNeeded]);
 
   const touchUpdatedAt = useCallback(() => {
     setUpdatedAtIso(new Date().toISOString());
@@ -243,22 +297,37 @@ function DashboardApp() {
   }, []);
 
   const syncFolder = useCallback(
-    async (overrideHandle?: FolderHandleLike) => {
+    async (overrideHandle?: FolderHandleLike, silent = false) => {
       const handle = overrideHandle || folderHandleRef.current;
       if (!handle) {
-        notify('Сначала подключите общую папку Google Диска или Яндекс.Диска.', 'info');
+        if (!silent) notify('Сначала подключите общую папку Google Диска или Яндекс.Диска.', 'info');
         return;
       }
 
       setSyncingAgent(true);
       try {
+        const perm = await ensureFolderPermission(handle, !silent);
+        if (perm !== 'granted') {
+          setFolderPermissionNeeded(true);
+          if (!silent) {
+            notify('Нажмите «Разрешить» в окне браузера, чтобы открыть доступ к папке синхронизации.', 'info');
+          }
+          return;
+        }
+        setFolderPermissionNeeded(false);
+
         const result = await readSyncFolder(handle);
         const nowIso = new Date().toISOString();
         setLastSyncAtIso(nowIso);
 
         let mergedAny = false;
+        const localState = currentStateRef.current;
 
-        if (result.remoteDb && result.remoteDb.updatedAtIso > updatedAtIso) {
+        if (
+          result.remoteDb &&
+          result.remoteDb.updatedAtIso > localState.updatedAtIso &&
+          (result.remoteDb.laptops.length > 0 || localState.laptops.length === 0)
+        ) {
           skipNextFolderSaveRef.current = true;
           const rdb = result.remoteDb;
           setLocations(
@@ -274,6 +343,9 @@ function DashboardApp() {
           if (rdb.syncFolderPath) setSyncFolderPath(rdb.syncFolderPath);
           setUpdatedAtIso(rdb.updatedAtIso);
           mergedAny = true;
+        } else if (!result.remoteDb && localState.laptops.length > 0) {
+          // Ensure connected folder gets the initial kiberone_db.json snapshot right away
+          await saveDbSnapshotToFolder(handle, localState).catch(() => {});
         }
 
         let updatedCmdCount = 0;
@@ -335,17 +407,41 @@ function DashboardApp() {
           if (freshReports.length > 0) parts.push(`новых отчётов: ${freshReports.length}`);
           if (updatedCmdCount > 0) parts.push(`ответов команд: ${updatedCmdCount}`);
           notify(`Синхронизация завершена: ${parts.join(', ')}`, 'success');
-        } else {
+        } else if (!silent) {
           notify('Папка проверена — новых отчётов и изменений пока нет', 'info');
         }
       } catch {
-        notify('Не удалось прочитать папку. Проверьте доступ к диску и повторите.', 'error');
+        if (!silent) {
+          notify('Не удалось прочитать папку. Проверьте доступ к диску и повторите.', 'error');
+        }
       } finally {
         setSyncingAgent(false);
       }
     },
-    [ignoredReportIds, notify, touchUpdatedAt, updatedAtIso],
+    [ignoredReportIds, notify, touchUpdatedAt],
   );
+
+  // Restore saved Google Drive / Yandex.Disk folder handle after page reload
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const saved = await loadFolderHandleFromIdb();
+      if (!saved || cancelled) return;
+      folderHandleRef.current = saved;
+      setConnectedFolderName(saved.name);
+      const perm = await ensureFolderPermission(saved, false);
+      if (cancelled) return;
+      if (perm === 'granted') {
+        setFolderPermissionNeeded(false);
+        await syncFolder(saved, true);
+      } else {
+        setFolderPermissionNeeded(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [syncFolder]);
 
   const handleConnectFolder = async () => {
     if (!supportsDirectoryPicker()) {
@@ -356,11 +452,22 @@ function DashboardApp() {
       const handle = await pickSyncFolder();
       folderHandleRef.current = handle;
       setConnectedFolderName(handle.name);
+      setFolderPermissionNeeded(false);
+      await saveFolderHandleToIdb(handle);
       await syncFolder(handle);
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
       notify('Не удалось открыть папку синхронизации.', 'error');
     }
+  };
+
+  const handleDisconnectFolder = async () => {
+    folderHandleRef.current = null;
+    setConnectedFolderName('');
+    setFolderPermissionNeeded(false);
+    setLastSyncAtIso('');
+    await clearFolderHandleFromIdb();
+    notify('Папка синхронизации отключена. Локальная база сохранена в браузере.', 'info');
   };
 
   const handleSaveDbToFolder = async () => {
@@ -370,6 +477,13 @@ function DashboardApp() {
       return;
     }
     try {
+      const perm = await ensureFolderPermission(handle, true);
+      if (perm !== 'granted') {
+        setFolderPermissionNeeded(true);
+        notify('Разрешите браузеру запись в папку синхронизации.', 'info');
+        return;
+      }
+      setFolderPermissionNeeded(false);
       await saveDbSnapshotToFolder(handle, currentPersistedState);
       setLastSyncAtIso(new Date().toISOString());
       notify('База сохранена в файл kiberone_db.json', 'success');
@@ -478,6 +592,13 @@ function DashboardApp() {
 
     if (folderHandleRef.current) {
       try {
+        const perm = await ensureFolderPermission(folderHandleRef.current, true);
+        if (perm !== 'granted') {
+          setFolderPermissionNeeded(true);
+          notify('Нажмите «Разрешить» для папки синхронизации, чтобы отправить команду.', 'info');
+          return;
+        }
+        setFolderPermissionNeeded(false);
         await writeCommandToFolder(folderHandleRef.current, newCmd);
         notify(`Команда записана в папку для ${laptop.code}`, 'success');
       } catch {
@@ -1065,23 +1186,37 @@ function DashboardApp() {
               {connectedFolderName ? `Папка: ${connectedFolderName}` : 'Локальная база'}
             </div>
             <div className="text-[11px] text-[#64748B] truncate">
-              {connectedFolderName && lastSyncAtIso
-                ? `Обновлено ${new Date(lastSyncAtIso).toLocaleTimeString('ru-RU')}`
-                : 'Google Диск не подключён'}
+              {connectedFolderName && folderPermissionNeeded
+                ? 'Нажмите ниже для доступа'
+                : connectedFolderName && lastSyncAtIso
+                  ? `Обновлено ${new Date(lastSyncAtIso).toLocaleTimeString('ru-RU')}`
+                  : connectedFolderName
+                    ? 'Папка подключена'
+                    : 'Google Диск не подключён'}
             </div>
           </div>
           <button
             type="button"
             onClick={connectedFolderName ? () => syncFolder() : handleConnectFolder}
             disabled={syncingAgent}
-            className="w-full px-3 py-1.5 text-xs font-medium text-[#111827] bg-[#F3F4F6] hover:bg-[#E5E7EB] rounded-lg flex items-center gap-2 transition-colors disabled:opacity-60"
+            className={`w-full px-3 py-1.5 text-xs font-medium rounded-lg flex items-center gap-2 transition-colors disabled:opacity-60 ${
+              connectedFolderName && folderPermissionNeeded
+                ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                : 'text-[#111827] bg-[#F3F4F6] hover:bg-[#E5E7EB]'
+            }`}
           >
             {connectedFolderName ? (
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncingAgent ? 'animate-spin' : ''}`} />
             ) : (
               <FolderOpen className="w-3.5 h-3.5 shrink-0" />
             )}
-            <span className="truncate">{connectedFolderName ? 'Синхронизировать' : 'Подключить папку'}</span>
+            <span className="truncate">
+              {connectedFolderName
+                ? folderPermissionNeeded
+                  ? 'Подтвердить доступ'
+                  : 'Синхронизировать'
+                : 'Подключить папку'}
+            </span>
           </button>
         </div>
       </aside>
@@ -1540,12 +1675,14 @@ function DashboardApp() {
               syncingAgent={syncingAgent}
               syncFolderPath={syncFolderPath}
               connectedFolderName={connectedFolderName}
+              folderPermissionNeeded={folderPermissionNeeded}
               lastSyncAtIso={lastSyncAtIso}
               onChangeSyncFolderPath={(val) => {
                 setSyncFolderPath(val);
                 touchUpdatedAt();
               }}
               onConnectFolder={handleConnectFolder}
+              onDisconnectFolder={handleDisconnectFolder}
               onSaveDbToFolder={handleSaveDbToFolder}
               onSyncAgent={() => syncFolder()}
               onIgnorePending={markReportProcessed}

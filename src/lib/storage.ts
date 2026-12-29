@@ -106,6 +106,8 @@ export function saveLocalState(state: PersistedState): void {
 // Minimal TypeScript surface for Chrome/Edge File System Access API
 export interface FolderHandleLike {
   name: string;
+  queryPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
   getDirectoryHandle: (name: string, opts?: { create?: boolean }) => Promise<FolderHandleLike>;
   getFileHandle: (name: string, opts?: { create?: boolean }) => Promise<{
     getFile: () => Promise<File>;
@@ -113,6 +115,91 @@ export interface FolderHandleLike {
   }>;
   removeEntry: (name: string) => Promise<void>;
   values: () => AsyncIterable<{ kind: 'file' | 'directory'; name: string; getFile?: () => Promise<File> }>;
+}
+
+const IDB_NAME = 'kiberone_sync_db_v1';
+const IDB_STORE = 'handles';
+const IDB_FOLDER_KEY = 'sync_folder';
+
+function openHandlesDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        req.result.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveFolderHandleToIdb(handle: FolderHandleLike): Promise<void> {
+  try {
+    if (typeof indexedDB === 'undefined') return;
+    const db = await openHandlesDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(handle, IDB_FOLDER_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore IndexedDB unavailability
+  }
+}
+
+export async function loadFolderHandleFromIdb(): Promise<FolderHandleLike | null> {
+  try {
+    if (typeof indexedDB === 'undefined') return null;
+    const db = await openHandlesDb();
+    const res = await new Promise<FolderHandleLike | null>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(IDB_FOLDER_KEY);
+      req.onsuccess = () => resolve((req.result as FolderHandleLike) || null);
+      req.onerror = () => resolve(null);
+    });
+    db.close();
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearFolderHandleFromIdb(): Promise<void> {
+  try {
+    if (typeof indexedDB === 'undefined') return;
+    const db = await openHandlesDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(IDB_FOLDER_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+    db.close();
+  } catch {
+    // Ignore
+  }
+}
+
+export async function ensureFolderPermission(
+  handle: FolderHandleLike,
+  askUser: boolean,
+): Promise<'granted' | 'prompt' | 'denied'> {
+  try {
+    if (handle.queryPermission) {
+      const current = await handle.queryPermission({ mode: 'readwrite' });
+      if (current === 'granted') return 'granted';
+      if (askUser && handle.requestPermission) {
+        return await handle.requestPermission({ mode: 'readwrite' });
+      }
+      return current;
+    }
+    return 'granted';
+  } catch {
+    return 'denied';
+  }
 }
 
 export function supportsDirectoryPicker(): boolean {
