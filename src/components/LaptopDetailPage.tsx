@@ -82,6 +82,7 @@ export function LaptopDetailPage({
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [editingSpecs, setEditingSpecs] = useState(false);
   const [overrideReason, setOverrideReason] = useState(laptop.manualOverrideReason || '');
+  const [remoteUrlInput, setRemoteUrlInput] = useState(laptop.googleRemoteUrl || '');
 
   // Editable full spec draft
   const [draft, setDraft] = useState({
@@ -97,6 +98,7 @@ export function LaptopDetailPage({
     batteryWearPct: String(laptop.batteryWearPct || 0),
     batteryCycles: String(laptop.batteryCycles || 0),
     rustdeskId: laptop.rustdeskId,
+    googleRemoteUrl: laptop.googleRemoteUrl || '',
     identifyingMarks: laptop.identifyingMarks,
     notes: laptop.manualCheck?.notes || '',
     chassisType: laptop.chassisType,
@@ -116,11 +118,13 @@ export function LaptopDetailPage({
       batteryWearPct: String(laptop.batteryWearPct || 0),
       batteryCycles: String(laptop.batteryCycles || 0),
       rustdeskId: laptop.rustdeskId,
+      googleRemoteUrl: laptop.googleRemoteUrl || '',
       identifyingMarks: laptop.identifyingMarks,
       notes: laptop.manualCheck?.notes || '',
       chassisType: laptop.chassisType,
     });
     setOverrideReason(laptop.manualOverrideReason || '');
+    setRemoteUrlInput(laptop.googleRemoteUrl || '');
     setActivePhotoIdx(0);
     setEditingSpecs(false);
   }, [laptop.id]);
@@ -194,6 +198,9 @@ export function LaptopDetailPage({
       manualCheck: nextCheck,
     });
 
+    const cleanGoogleUrl = draft.googleRemoteUrl.trim();
+    const safeGoogleUrl = /^https?:\/\//i.test(cleanGoogleUrl) ? cleanGoogleUrl : '';
+
     await onSave(laptop.id, {
       code: cleanedCode,
       model: draft.model.trim() || 'Модель не указана',
@@ -207,6 +214,7 @@ export function LaptopDetailPage({
       batteryWearPct: wearNum,
       batteryCycles: cyclesNum,
       rustdeskId: draft.rustdeskId.trim(),
+      googleRemoteUrl: safeGoogleUrl,
       identifyingMarks: draft.identifyingMarks.trim(),
       chassisType: draft.chassisType,
       manualCheck: nextCheck,
@@ -221,6 +229,7 @@ export function LaptopDetailPage({
       actionsForMaster: evalRes.actionsForMaster,
     });
 
+    setRemoteUrlInput(safeGoogleUrl);
     setEditingSpecs(false);
     onNotify('Изменения сохранены', 'success');
   };
@@ -681,35 +690,40 @@ export function LaptopDetailPage({
               </div>
             </div>
 
-            {/* RustDesk Primary Action Bar */}
+            {/* Remote Access Primary Action Bar (Google Remote Desktop + optional RustDesk) */}
             <div className="pt-4 border-t border-[#F1F5F9] flex flex-wrap items-center justify-between gap-3 no-print">
-              <div>
-                <div className="text-xs text-[#64748B]">Удалённое подключение (RustDesk)</div>
-                <div className="font-mono text-sm font-semibold text-[#111827]">
-                  {laptop.rustdeskId || 'ID ещё не указан'}
+              <div className="min-w-0">
+                <div className="text-xs text-[#64748B]">Удалённое подключение к экрану</div>
+                <div className="text-xs font-medium text-[#111827] mt-0.5 truncate">
+                  {laptop.googleRemoteUrl
+                    ? 'Прямая ссылка на экран в Google сохранена'
+                    : `Google Remote Desktop · выберите ${laptop.code} в списке`}
                 </div>
               </div>
-              {laptop.rustdeskId && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(laptop.rustdeskId);
-                      onNotify('RustDesk ID скопирован', 'success');
-                    }}
-                    className="px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-xl hover:bg-[#F8FAFC] whitespace-nowrap"
-                  >
-                    Копировать ID
-                  </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <a
+                  href={
+                    laptop.googleRemoteUrl && /^https?:\/\//i.test(laptop.googleRemoteUrl)
+                      ? laptop.googleRemoteUrl
+                      : 'https://remotedesktop.google.com/access'
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  {laptop.googleRemoteUrl ? 'Открыть экран (Google)' : 'Экраны Google'}
+                </a>
+                {laptop.rustdeskId && (
                   <a
                     href={`rustdesk://${laptop.rustdeskId.replace(/\s+/g, '')}`}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-xl hover:bg-[#F8FAFC] whitespace-nowrap"
+                    title="Запасной способ через RustDesk"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Открыть экран
+                    RustDesk: {laptop.rustdeskId}
                   </a>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -925,7 +939,16 @@ export function LaptopDetailPage({
                       </div>
                     </label>
                     <label className="text-xs text-[#64748B] space-y-1">
-                      <span>RustDesk ID</span>
+                      <span>Прямая ссылка Google Remote Desktop</span>
+                      <input
+                        value={draft.googleRemoteUrl}
+                        onChange={(e) => setDraft((p) => ({ ...p, googleRemoteUrl: e.target.value }))}
+                        placeholder="https://remotedesktop.google.com/access/session/..."
+                        className="w-full px-3 py-2 text-sm font-mono text-[#111827] border border-[#E5E7EB] rounded-lg"
+                      />
+                    </label>
+                    <label className="text-xs text-[#64748B] space-y-1">
+                      <span>RustDesk ID (необязательно)</span>
                       <input
                         value={draft.rustdeskId}
                         onChange={(e) => setDraft((p) => ({ ...p, rustdeskId: e.target.value }))}
@@ -1109,11 +1132,74 @@ export function LaptopDetailPage({
 
           {tab === 'remote' && (
             <div className="space-y-6">
-              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
+              {/* Google Remote Desktop Card */}
+              <div className="p-5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-[#111827]">Удалённый рабочий стол Google</div>
+                    <div className="text-xs text-[#64748B] mt-0.5">
+                      Все подключённые ноутбуки открываются списком в одном Google-аккаунте. Чтобы открывался сразу экран {laptop.code}, вставьте его прямую ссылку ниже.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <a
+                      href={
+                        laptop.googleRemoteUrl && /^https?:\/\//i.test(laptop.googleRemoteUrl)
+                          ? laptop.googleRemoteUrl
+                          : 'https://remotedesktop.google.com/access'
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] whitespace-nowrap"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      {laptop.googleRemoteUrl ? `Открыть ${laptop.code}` : 'Открыть все экраны'}
+                    </a>
+                    <a
+                      href="https://remotedesktop.google.com/access"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-xl hover:bg-[#F8FAFC] whitespace-nowrap"
+                    >
+                      Настроить / список Google
+                    </a>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-[#E5E7EB]">
+                  <input
+                    value={remoteUrlInput}
+                    onChange={(e) => setRemoteUrlInput(e.target.value)}
+                    placeholder="Прямая ссылка из адресной строки (например, https://remotedesktop.google.com/access/session/...)"
+                    className="flex-1 px-3 py-2 text-xs font-mono bg-white border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const trimmed = remoteUrlInput.trim();
+                      if (trimmed && !/^https?:\/\//i.test(trimmed)) {
+                        onNotify('Ссылка должна начинаться с https://', 'error');
+                        return;
+                      }
+                      await onSave(laptop.id, { googleRemoteUrl: trimmed });
+                      setDraft((p) => ({ ...p, googleRemoteUrl: trimmed }));
+                      onNotify(
+                        trimmed ? 'Прямая ссылка для этого ноутбука сохранена' : 'Прямая ссылка очищена',
+                        'success',
+                      );
+                    }}
+                    className="px-4 py-2 text-xs font-medium bg-[#111827] text-white rounded-lg hover:bg-[#1E293B] whitespace-nowrap"
+                  >
+                    Сохранить ссылку
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-white border border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-sm font-semibold text-[#111827] flex items-center gap-2">
                     <Terminal className="w-4 h-4 text-[#2563EB]" />
-                    {isRecentlyOnline ? 'Агент на связи' : 'Агент сейчас не в сети'}
+                    {isRecentlyOnline ? 'Агент Google Диска на связи' : 'Агент Google Диска сейчас не в сети'}
                   </div>
                   <div className="text-xs text-[#64748B] mt-0.5">
                     {laptop.lastSeenAtIso

@@ -3,6 +3,7 @@ import type {
   AgentCommandRecord,
   DiagnosticSnapshot,
   LaptopRecord,
+  LiveScreenFrame,
   PendingAgentReport,
   SchoolLocation,
   SchoolSettings,
@@ -323,6 +324,77 @@ export async function readSyncFolder(root: FolderHandleLike): Promise<FolderSync
   }
 
   return { remoteDb, incomingReports, commandResults };
+}
+
+export async function readSyncScreens(
+  root: FolderHandleLike,
+  previous: Record<string, LiveScreenFrame> = {},
+): Promise<Record<string, LiveScreenFrame>> {
+  const result: Record<string, LiveScreenFrame> = {};
+  try {
+    const scrDir = await root.getDirectoryHandle('screens', { create: true });
+    const metaByStem: Record<
+      string,
+      { hostname: string; capturedAtIso: string; activeApp: string; activeWindowTitle: string }
+    > = {};
+    const imageEntryByStem: Record<string, { name: string; getFile: () => Promise<File> }> = {};
+
+    for await (const entry of scrDir.values()) {
+      if (entry.kind !== 'file' || !entry.getFile) continue;
+      const lower = entry.name.toLowerCase();
+      if (lower.endsWith('.json')) {
+        const stem = entry.name.slice(0, -5).toUpperCase();
+        try {
+          const text = await (await entry.getFile()).text();
+          const data = JSON.parse(text);
+          metaByStem[stem] = {
+            hostname: String(data?.hostname || stem).toUpperCase(),
+            capturedAtIso: String(data?.capturedAtIso || ''),
+            activeApp: String(data?.activeApp || ''),
+            activeWindowTitle: String(data?.activeWindowTitle || ''),
+          };
+        } catch {
+          // Skip malformed screen metadata
+        }
+      } else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png')) {
+        const dotIdx = entry.name.lastIndexOf('.');
+        const stem = entry.name.slice(0, dotIdx).toUpperCase();
+        imageEntryByStem[stem] = { name: entry.name, getFile: entry.getFile.bind(entry) };
+      }
+    }
+
+    for (const [stem, imgEntry] of Object.entries(imageEntryByStem)) {
+      try {
+        const meta = metaByStem[stem];
+        const hostKey = (meta?.hostname || stem).toUpperCase();
+        const prev = previous[hostKey];
+        if (prev && meta?.capturedAtIso && prev.capturedAtIso === meta.capturedAtIso && prev.imageUrl) {
+          result[hostKey] = prev;
+          continue;
+        }
+        const file = await imgEntry.getFile();
+        if (file.size === 0) continue;
+        const capturedIso = meta?.capturedAtIso || new Date(file.lastModified || Date.now()).toISOString();
+        if (prev && prev.capturedAtIso === capturedIso && prev.imageUrl && !meta?.capturedAtIso) {
+          result[hostKey] = prev;
+          continue;
+        }
+        const imageUrl = URL.createObjectURL(file);
+        result[hostKey] = {
+          hostname: hostKey,
+          capturedAtIso: capturedIso,
+          activeApp: meta?.activeApp || '',
+          activeWindowTitle: meta?.activeWindowTitle || '',
+          imageUrl,
+        };
+      } catch {
+        // Ignore single file read failure (e.g. file currently being written by Google Drive)
+      }
+    }
+  } catch {
+    // Folder missing or inaccessible
+  }
+  return result;
 }
 
 export async function compressImageFileToDataUrl(

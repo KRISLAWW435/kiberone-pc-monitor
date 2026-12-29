@@ -49,6 +49,7 @@ export interface LaptopRecord {
   usageStatus: UsageStatus;
   hostname: string;
   rustdeskId: string;
+  googleRemoteUrl?: string;
   chassisType: ChassisType;
   customPhotos?: string[];
   identifyingMarks: string;
@@ -145,6 +146,14 @@ export interface PendingAgentReport {
   batteryHtml: string;
   activity: Array<{ appName: string; category: string; minutes: number; date: string }>;
   receivedAtIso: string;
+}
+
+export interface LiveScreenFrame {
+  hostname: string;
+  capturedAtIso: string;
+  activeApp: string;
+  activeWindowTitle: string;
+  imageUrl: string;
 }
 
 export const DEFAULT_MANUAL_CHECK: ManualCheck = {

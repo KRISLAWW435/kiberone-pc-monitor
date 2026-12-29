@@ -4,9 +4,11 @@ import {
   Copy,
   Database,
   Download,
+  ExternalLink,
   FileUp,
   FolderOpen,
   HardDrive,
+  Monitor,
   Plus,
   RefreshCw,
   Shield,
@@ -119,7 +121,9 @@ export function UploadAgentView({
   const [targetRustdesk, setTargetRustdesk] = useState('');
   const [saving, setSaving] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [includeRustdesk, setIncludeRustdesk] = useState(true);
+  const [includeGoogleRemote, setIncludeGoogleRemote] = useState(true);
+  const [includeScreenMonitor, setIncludeScreenMonitor] = useState(true);
+  const [includeRustdesk, setIncludeRustdesk] = useState(false);
   const canPickFolder = supportsDirectoryPicker();
 
   // Manual form
@@ -456,6 +460,42 @@ export function UploadAgentView({
         </div>
       </div>
 
+      {/* Google Remote Desktop Quick Access & Multi-Laptop Setup */}
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="text-base font-semibold text-[#111827] flex items-center gap-2">
+              <Monitor className="w-4 h-4 text-[#2563EB]" />
+              Удалённый рабочий стол Google (экраны всех ноутбуков)
+            </h3>
+            <p className="text-xs text-[#64748B]">
+              Подключайте сколько угодно школьных ноутбуков под один Google-аккаунт с общим ПИН-кодом. Все они будут в одном списке и открываются прямо в браузере.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href="https://remotedesktop.google.com/access"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] whitespace-nowrap"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Открыть все экраны / настроить на этом ПК
+            </a>
+            <a
+              href="https://remotedesktop.google.com/headless"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC] whitespace-nowrap"
+              title="Выдаёт одноразовую команду для привязки ноутбука без входа в ваш Google-аккаунт на детском ПК"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Привязать ноутбук без входа в Google
+            </a>
+          </div>
+        </div>
+      </div>
+
       {/* Manual Creation Form */}
       {manualOpen && (
         <form onSubmit={handleManualSubmit} className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
@@ -775,7 +815,9 @@ export function UploadAgentView({
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-[#111827]">2. Фоновый агент для общей папки</div>
                     <div className="text-xs text-[#64748B]">
-                      Автозапуск каждые 5 минут: отчёты, RustDesk ID, активность и безопасные команды через диск
+                      {includeScreenMonitor
+                        ? 'Снимки экрана и команды каждую 1 минуту; полный отчёт железа — каждые 5 минут'
+                        : 'Автозапуск каждые 5 минут: отчёты, активность и безопасные команды через диск'}
                     </div>
                   </div>
                   <button
@@ -783,7 +825,12 @@ export function UploadAgentView({
                     onClick={() => {
                       downloadTextFile(
                         'KIBERone-Agent.ps1',
-                        buildFolderAgentPs1(syncFolderPath, includeRustdesk),
+                        buildFolderAgentPs1(
+                          syncFolderPath,
+                          includeRustdesk,
+                          includeGoogleRemote,
+                          includeScreenMonitor,
+                        ),
                       );
                       onNotify('Агент для общей папки скачан', 'success');
                     }}
@@ -796,21 +843,43 @@ export function UploadAgentView({
                 <label className="flex items-start gap-2.5 pt-2.5 border-t border-[#E5E7EB] cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={includeRustdesk}
-                    onChange={(e) => setIncludeRustdesk(e.target.checked)}
+                    checked={includeScreenMonitor}
+                    onChange={(e) => setIncludeScreenMonitor(e.target.checked)}
                     className="mt-0.5 h-4 w-4 accent-[#2563EB]"
                   />
                   <span className="text-xs text-[#475569] leading-snug">
-                    <span className="font-medium text-[#111827]">Автоматически установить RustDesk</span> при первом запуске (через winget). После установки откройте RustDesk один раз и задайте свой постоянный пароль. На домашний ПК скачайте с{' '}
+                    <span className="font-medium text-[#111827]">Снимки экрана раз в минуту для вкладки «Мониторинг»</span> — передаёт сжатый скриншот и название открытой программы (а заодно ускоряет команды до ~1 минуты).
+                  </span>
+                </label>
+                <label className="flex items-start gap-2.5 pt-2 border-t border-[#F1F5F9] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeGoogleRemote}
+                    onChange={(e) => setIncludeGoogleRemote(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-[#2563EB]"
+                  />
+                  <span className="text-xs text-[#475569] leading-snug">
+                    <span className="font-medium text-[#111827]">Установить службу Удалённого рабочего стола Google</span> автоматически при первом запуске (официальный установщик Google). После этого на новом ноутбуке останется только нажать «Включить» на{' '}
                     <a
-                      href="https://rustdesk.com"
+                      href="https://remotedesktop.google.com/access"
                       target="_blank"
                       rel="noreferrer"
                       className="text-[#2563EB] hover:underline"
                     >
-                      rustdesk.com
+                      remotedesktop.google.com/access
                     </a>
                     .
+                  </span>
+                </label>
+                <label className="flex items-start gap-2.5 pt-2 border-t border-[#F1F5F9] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeRustdesk}
+                    onChange={(e) => setIncludeRustdesk(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-[#2563EB]"
+                  />
+                  <span className="text-xs text-[#64748B] leading-snug">
+                    Дополнительно установить RustDesk (если нужен как запасной вариант).
                   </span>
                 </label>
               </div>

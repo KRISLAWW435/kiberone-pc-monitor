@@ -8,11 +8,13 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
   FolderOpen,
   Laptop,
   LayoutGrid,
   List,
   MapPin,
+  Monitor,
   MonitorCheck,
   Plus,
   RefreshCw,
@@ -34,6 +36,7 @@ import {
   type DiagnosticSnapshot,
   type HealthStatus,
   type LaptopRecord,
+  type LiveScreenFrame,
   type LocationKey,
   type PendingAgentReport,
   type PowerTier,
@@ -55,6 +58,7 @@ import {
   loadLocalState,
   pickSyncFolder,
   readSyncFolder,
+  readSyncScreens,
   saveDbSnapshotToFolder,
   saveFolderHandleToIdb,
   saveLocalState,
@@ -67,12 +71,13 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LaptopImage } from './components/LaptopImage';
 import { LaptopDetailPage } from './components/LaptopDetailPage';
 import { LocationsView } from './components/LocationsView';
+import { MonitoringView } from './components/MonitoringView';
 import { UploadAgentView } from './components/UploadAgentView';
 import { ActivityView } from './components/ActivityView';
 import { TrashView } from './components/TrashView';
 import { AddLaptopModal } from './components/AddLaptopModal';
 
-type NavSection = 'laptops' | 'locations' | 'agent' | 'activity' | 'trash';
+type NavSection = 'laptops' | 'monitoring' | 'locations' | 'agent' | 'activity' | 'trash';
 type SortOption =
   | 'code_asc'
   | 'power_desc'
@@ -188,6 +193,14 @@ function DashboardApp() {
   const [folderPermissionNeeded, setFolderPermissionNeeded] = useState(false);
   const [lastSyncAtIso, setLastSyncAtIso] = useState(() => loadLastSyncAt());
   const skipNextFolderSaveRef = useRef(false);
+
+  // Live screen monitoring state
+  const [liveScreens, setLiveScreens] = useState<Record<string, LiveScreenFrame>>({});
+  const liveScreensRef = useRef<Record<string, LiveScreenFrame>>({});
+  liveScreensRef.current = liveScreens;
+  const [syncingScreens, setSyncingScreens] = useState(false);
+  const [autoRefreshScreens, setAutoRefreshScreens] = useState(true);
+  const [lastScreenPollAtIso, setLastScreenPollAtIso] = useState('');
 
   // Filters & sorting on main view
   const [searchQuery, setSearchQuery] = useState('');
@@ -401,6 +414,18 @@ function DashboardApp() {
           );
         }
 
+        const screenFrames = await readSyncScreens(handle, liveScreensRef.current);
+        setLiveScreens((prev) => {
+          const nextUrls = new Set(Object.values(screenFrames).map((f) => f.imageUrl));
+          Object.values(prev).forEach((old) => {
+            if (old.imageUrl && !nextUrls.has(old.imageUrl)) {
+              URL.revokeObjectURL(old.imageUrl);
+            }
+          });
+          return screenFrames;
+        });
+        setLastScreenPollAtIso(new Date().toISOString());
+
         if (freshReports.length > 0 || updatedCmdCount > 0 || mergedAny || updatedHeartbeats > 0) {
           const parts: string[] = [];
           if (mergedAny) parts.push('база обновлена из папки');
@@ -420,6 +445,54 @@ function DashboardApp() {
     },
     [ignoredReportIds, notify, touchUpdatedAt],
   );
+
+  const refreshScreens = useCallback(
+    async (silent = false) => {
+      const handle = folderHandleRef.current;
+      if (!handle) {
+        if (!silent) notify('Сначала подключите общую папку Google Диска или Яндекс.Диска.', 'info');
+        return;
+      }
+      setSyncingScreens(true);
+      try {
+        const perm = await ensureFolderPermission(handle, !silent);
+        if (perm !== 'granted') {
+          setFolderPermissionNeeded(true);
+          if (!silent) notify('Разрешите браузеру доступ к папке синхронизации.', 'info');
+          return;
+        }
+        setFolderPermissionNeeded(false);
+        const nextScreens = await readSyncScreens(handle, liveScreensRef.current);
+        setLiveScreens((prev) => {
+          const nextUrls = new Set(Object.values(nextScreens).map((f) => f.imageUrl));
+          Object.values(prev).forEach((old) => {
+            if (old.imageUrl && !nextUrls.has(old.imageUrl)) {
+              URL.revokeObjectURL(old.imageUrl);
+            }
+          });
+          return nextScreens;
+        });
+        setLastScreenPollAtIso(new Date().toISOString());
+      } catch {
+        if (!silent) notify('Не удалось прочитать папку экранов.', 'error');
+      } finally {
+        setSyncingScreens(false);
+      }
+    },
+    [notify],
+  );
+
+  // Auto-poll live screens every 10s while Monitoring tab is open
+  useEffect(() => {
+    if (section !== 'monitoring' || !autoRefreshScreens || !connectedFolderName || folderPermissionNeeded) {
+      return;
+    }
+    refreshScreens(true);
+    const id = setInterval(() => {
+      refreshScreens(true);
+    }, 10000);
+    return () => clearInterval(id);
+  }, [section, autoRefreshScreens, connectedFolderName, folderPermissionNeeded, refreshScreens]);
 
   // Restore saved Google Drive / Yandex.Disk folder handle after page reload
   useEffect(() => {
@@ -466,6 +539,10 @@ function DashboardApp() {
     setConnectedFolderName('');
     setFolderPermissionNeeded(false);
     setLastSyncAtIso('');
+    setLiveScreens((prev) => {
+      Object.values(prev).forEach((old) => old.imageUrl && URL.revokeObjectURL(old.imageUrl));
+      return {};
+    });
     await clearFolderHandleFromIdb();
     notify('Папка синхронизации отключена. Локальная база сохранена в браузере.', 'info');
   };
@@ -668,6 +745,7 @@ function DashboardApp() {
       usageStatus,
       hostname: parsed.hostname,
       rustdeskId: rustdeskId || existing?.rustdeskId || '',
+      googleRemoteUrl: existing?.googleRemoteUrl,
       chassisType: existing?.chassisType || parsed.chassisType,
       customPhotos: existing?.customPhotos,
       identifyingMarks: identifyingMarks || existing?.identifyingMarks || '',
@@ -967,6 +1045,10 @@ function DashboardApp() {
           usageStatus: safeUsage,
           hostname: String(raw.hostname || '').slice(0, 80),
           rustdeskId: String(raw.rustdeskId || '').slice(0, 40),
+          googleRemoteUrl:
+            typeof raw.googleRemoteUrl === 'string' && /^https?:\/\//i.test(raw.googleRemoteUrl)
+              ? raw.googleRemoteUrl.slice(0, 400)
+              : undefined,
           chassisType: (['dark_office', 'silver_ultrabook', 'black_gaming', 'light_compact'].includes(raw.chassisType)
             ? raw.chassisType
             : 'dark_office') as ChassisType,
@@ -1117,8 +1199,11 @@ function DashboardApp() {
 
   const selectedSnapshots = selectedLaptopId ? snapshots[selectedLaptopId] || [] : [];
 
+  const liveScreensCount = useMemo(() => Object.keys(liveScreens).length, [liveScreens]);
+
   const navItems: Array<{ id: NavSection; label: string; icon: typeof Laptop; badge?: number }> = [
     { id: 'laptops', label: 'Ноутбуки', icon: Laptop },
+    { id: 'monitoring', label: 'Мониторинг', icon: Monitor, badge: liveScreensCount || undefined },
     { id: 'locations', label: 'Локации', icon: MapPin },
     { id: 'agent', label: 'Агент и отчёты', icon: UploadCloud, badge: pendingReports.length || undefined },
     { id: 'activity', label: 'Активность', icon: Activity },
@@ -1130,13 +1215,15 @@ function DashboardApp() {
       ? `${selectedLaptop.code} — ${selectedLaptop.model || 'Карточка ноутбука'}`
       : section === 'laptops'
         ? 'Ноутбуки'
-        : section === 'locations'
-          ? 'Локации'
-          : section === 'agent'
-            ? 'Агент и отчёты'
-            : section === 'activity'
-              ? 'Аналитика активности'
-              : 'Корзина';
+        : section === 'monitoring'
+          ? 'Мониторинг экранов'
+          : section === 'locations'
+            ? 'Локации'
+            : section === 'agent'
+              ? 'Агент и отчёты'
+              : section === 'activity'
+                ? 'Аналитика активности'
+                : 'Корзина';
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col lg:flex-row">
@@ -1324,6 +1411,17 @@ function DashboardApp() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <a
+                      href="https://remotedesktop.google.com/access"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] hover:bg-[#F8FAFC] text-[#111827] rounded-xl transition-colors whitespace-nowrap"
+                      title="Открыть список всех ноутбуков в Удалённом рабочем столе Google"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[#2563EB]" />
+                      Экраны Google
+                    </a>
+
                     <button
                       type="button"
                       onClick={() => setAddModalOpen(true)}
@@ -1656,6 +1754,23 @@ function DashboardApp() {
               )}
             </div>
           ) : null}
+
+          {section === 'monitoring' && (
+            <MonitoringView
+              laptops={activeLaptops}
+              screens={liveScreens}
+              connectedFolderName={connectedFolderName}
+              folderPermissionNeeded={folderPermissionNeeded}
+              syncingScreens={syncingScreens}
+              autoRefresh={autoRefreshScreens}
+              lastScreenPollAtIso={lastScreenPollAtIso}
+              onToggleAutoRefresh={setAutoRefreshScreens}
+              onRefreshScreens={() => refreshScreens(false)}
+              onConnectFolder={handleConnectFolder}
+              onOpenLaptop={(id) => openLaptopPage(id)}
+              onGoToAgent={() => setSection('agent')}
+            />
+          )}
 
           {section === 'locations' && (
             <LocationsView
