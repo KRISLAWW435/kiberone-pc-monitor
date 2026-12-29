@@ -1,16 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Laptop } from 'lucide-react';
 import { CHASSIS_IMAGES, type ChassisType } from '../types';
 
 interface LaptopImageProps {
   chassisType: ChassisType;
+  customSrc?: string;
   code: string;
   className?: string;
 }
 
-export function LaptopImage({ chassisType, code, className = '' }: LaptopImageProps) {
-  const [failed, setFailed] = useState(false);
+export function LaptopImage({ chassisType, customSrc, code, className = '' }: LaptopImageProps) {
   const meta = CHASSIS_IMAGES[chassisType] || CHASSIS_IMAGES.dark_office;
+  const targetSrc = customSrc || meta.src;
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [targetSrc]);
 
   if (failed) {
     return (
@@ -26,8 +32,8 @@ export function LaptopImage({ chassisType, code, className = '' }: LaptopImagePr
 
   return (
     <img
-      src={meta.src}
-      alt={`Ноутбук ${code} (${meta.label})`}
+      src={targetSrc}
+      alt={`Ноутбук ${code} (${customSrc ? 'фото ноутбука' : meta.label})`}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={`object-cover bg-[#F3F4F6] ${className}`}

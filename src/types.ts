@@ -50,6 +50,7 @@ export interface LaptopRecord {
   hostname: string;
   rustdeskId: string;
   chassisType: ChassisType;
+  customPhotos?: string[];
   identifyingMarks: string;
   model: string;
   os: string;
@@ -83,6 +84,7 @@ export interface LaptopRecord {
   agentConnected: boolean;
   lastSeenAtIso: string;
   lastReportAtIso: string;
+  deletedAtIso?: string;
 }
 
 export interface DiagnosticSnapshot {
