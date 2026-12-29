@@ -1,0 +1,339 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Helper Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'k.lavrenuk1999@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+    function isOwnerOrAdmin(ownerId) {
+      return isOwner(ownerId) || isAdmin();
+    }
+    function isShortString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+    function isBoundedStringList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || val[0] is string);
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidLocation(d) {
+      return d.keys().hasAll(['ownerId', 'locationKey', 'name', 'address', 'description', 'sortOrder', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ownerId', 'locationKey', 'name', 'address', 'description', 'sortOrder', 'createdAt', 'updatedAt'])
+        && isValidId(d.ownerId)
+        && (d.locationKey == 'pobeda' || d.locationKey == 'mongora')
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 64
+        && isShortString(d.address, 200)
+        && isShortString(d.description, 400)
+        && d.sortOrder is int && d.sortOrder >= 0 && d.sortOrder <= 100
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidLaptop(d) {
+      return d.keys().hasAll(['ownerId', 'code', 'locationKey', 'usageStatus', 'chassisType', 'powerTier', 'healthStatus', 'autoHealthStatus', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'ownerId', 'code', 'locationKey', 'usageStatus', 'hostname', 'rustdeskId',
+          'chassisType', 'identifyingMarks', 'model', 'os', 'cpu', 'gpu',
+          'ramGb', 'diskTotalGb', 'ssdFreeGb', 'batteryWearPct', 'batteryCycles',
+          'powerOnline', 'powerTier', 'healthStatus', 'autoHealthStatus',
+          'manualOverrideReason', 'summaryShort', 'summaryMaster', 'upgradeAdvice',
+          'defenderStatus', 'unsecuredAccount', 'smartWarning', 'criticalErrorsCount',
+          'flags', 'actionsForCoord', 'actionsForMaster', 'installedGames', 'startupItems',
+          'compatibility', 'manualCheck', 'rawReportSnippet',
+          'agentConnected', 'lastSeenAtIso', 'lastReportAtIso',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.ownerId)
+        && d.code is string && d.code.size() >= 1 && d.code.size() <= 24 && d.code.matches('^[A-Za-z0-9_\\-]+$')
+        && (d.locationKey == 'pobeda' || d.locationKey == 'mongora')
+        && (d.usageStatus == 'active' || d.usageStatus == 'reserve' || d.usageStatus == 'repair')
+        && (d.chassisType == 'dark_office' || d.chassisType == 'silver_ultrabook' || d.chassisType == 'black_gaming' || d.chassisType == 'light_compact')
+        && (d.powerTier == 'strong' || d.powerTier == 'medium' || d.powerTier == 'weak')
+        && (d.healthStatus == 'green' || d.healthStatus == 'yellow' || d.healthStatus == 'red')
+        && (d.autoHealthStatus == 'green' || d.autoHealthStatus == 'yellow' || d.autoHealthStatus == 'red')
+        && (!('hostname' in d) || isShortString(d.hostname, 80))
+        && (!('rustdeskId' in d) || isShortString(d.rustdeskId, 40))
+        && (!('identifyingMarks' in d) || isShortString(d.identifyingMarks, 300))
+        && (!('model' in d) || isShortString(d.model, 160))
+        && (!('os' in d) || isShortString(d.os, 160))
+        && (!('cpu' in d) || isShortString(d.cpu, 160))
+        && (!('gpu' in d) || isShortString(d.gpu, 200))
+        && (!('ramGb' in d) || (d.ramGb is number && d.ramGb >= 0 && d.ramGb <= 512))
+        && (!('diskTotalGb' in d) || (d.diskTotalGb is number && d.diskTotalGb >= 0 && d.diskTotalGb <= 16000))
+        && (!('ssdFreeGb' in d) || (d.ssdFreeGb is number && d.ssdFreeGb >= 0 && d.ssdFreeGb <= 16000))
+        && (!('batteryWearPct' in d) || (d.batteryWearPct is number && d.batteryWearPct >= 0 && d.batteryWearPct <= 100))
+        && (!('batteryCycles' in d) || (d.batteryCycles is int && d.batteryCycles >= 0 && d.batteryCycles <= 20000))
+        && (!('powerOnline' in d) || d.powerOnline is bool)
+        && (!('manualOverrideReason' in d) || isShortString(d.manualOverrideReason, 300))
+        && (!('summaryShort' in d) || isShortString(d.summaryShort, 600))
+        && (!('summaryMaster' in d) || isShortString(d.summaryMaster, 2000))
+        && (!('upgradeAdvice' in d) || isShortString(d.upgradeAdvice, 800))
+        && (!('defenderStatus' in d) || isShortString(d.defenderStatus, 120))
+        && (!('unsecuredAccount' in d) || d.unsecuredAccount is bool)
+        && (!('smartWarning' in d) || d.smartWarning is bool)
+        && (!('criticalErrorsCount' in d) || (d.criticalErrorsCount is int && d.criticalErrorsCount >= 0 && d.criticalErrorsCount <= 10000))
+        && (!('flags' in d) || isBoundedStringList(d.flags, 20))
+        && (!('actionsForCoord' in d) || isBoundedStringList(d.actionsForCoord, 15))
+        && (!('actionsForMaster' in d) || isBoundedStringList(d.actionsForMaster, 15))
+        && (!('installedGames' in d) || isBoundedStringList(d.installedGames, 30))
+        && (!('startupItems' in d) || isBoundedStringList(d.startupItems, 40))
+        && (!('compatibility' in d) || (d.compatibility is map && d.compatibility.size() <= 15))
+        && (!('manualCheck' in d) || (d.manualCheck is map && d.manualCheck.size() <= 12))
+        && (!('rawReportSnippet' in d) || isShortString(d.rawReportSnippet, 12000))
+        && (!('agentConnected' in d) || d.agentConnected is bool)
+        && (!('lastSeenAtIso' in d) || isShortString(d.lastSeenAtIso, 40))
+        && (!('lastReportAtIso' in d) || isShortString(d.lastReportAtIso, 40))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidReport(d) {
+      return d.keys().hasAll(['ownerId', 'source', 'capturedAtIso', 'healthStatus', 'createdAt'])
+        && d.keys().hasOnly(['ownerId', 'source', 'capturedAtIso', 'ssdFreeGb', 'batteryWearPct', 'ramGb', 'healthStatus', 'summaryShort', 'createdAt'])
+        && isValidId(d.ownerId)
+        && (d.source == 'upload' || d.source == 'agent' || d.source == 'demo' || d.source == 'manual')
+        && isShortString(d.capturedAtIso, 40)
+        && (!('ssdFreeGb' in d) || (d.ssdFreeGb is number && d.ssdFreeGb >= 0 && d.ssdFreeGb <= 16000))
+        && (!('batteryWearPct' in d) || (d.batteryWearPct is number && d.batteryWearPct >= 0 && d.batteryWearPct <= 100))
+        && (!('ramGb' in d) || (d.ramGb is number && d.ramGb >= 0 && d.ramGb <= 512))
+        && (d.healthStatus == 'green' || d.healthStatus == 'yellow' || d.healthStatus == 'red')
+        && (!('summaryShort' in d) || isShortString(d.summaryShort, 600))
+        && d.createdAt is timestamp;
+    }
+
+    function isValidCommandType(t) {
+      return t in [
+        'clean_temp', 'reset_network', 'defender_quick_scan', 'check_system_files',
+        'trim_startup', 'identify_screen', 'reboot_graceful', 'collect_report_now'
+      ];
+    }
+
+    function isValidCommand(d) {
+      return d.keys().hasAll(['ownerId', 'laptopId', 'laptopCode', 'hostname', 'commandType', 'status', 'initiatedBy', 'resultMessage', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ownerId', 'laptopId', 'laptopCode', 'hostname', 'commandType', 'status', 'initiatedBy', 'resultMessage', 'createdAt', 'updatedAt'])
+        && isValidId(d.ownerId)
+        && isValidId(d.laptopId)
+        && isShortString(d.laptopCode, 24)
+        && isShortString(d.hostname, 80)
+        && isValidCommandType(d.commandType)
+        && (d.status == 'queued' || d.status == 'sent' || d.status == 'done' || d.status == 'error')
+        && (d.initiatedBy == 'coordinator' || d.initiatedBy == 'auto_rule')
+        && isShortString(d.resultMessage, 1000)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(d) {
+      return d.keys().hasAll(['ownerId', 'laptopId', 'laptopCode', 'locationKey', 'date', 'appName', 'category', 'minutes', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ownerId', 'laptopId', 'laptopCode', 'locationKey', 'date', 'appName', 'category', 'minutes', 'createdAt', 'updatedAt'])
+        && isValidId(d.ownerId)
+        && isValidId(d.laptopId)
+        && isShortString(d.laptopCode, 24)
+        && (d.locationKey == 'pobeda' || d.locationKey == 'mongora')
+        && d.date is string && d.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && d.appName is string && d.appName.size() >= 1 && d.appName.size() <= 100
+        && (d.category == 'study' || d.category == 'browser' || d.category == 'game' || d.category == 'system')
+        && d.minutes is int && d.minutes >= 0 && d.minutes <= 1440
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSettings(d) {
+      return d.keys().hasAll(['ownerId', 'agentToken', 'autoCleanTemp', 'autoDefenderScan', 'autoRefreshOnConnect', 'batteryWarnPct', 'diskWarnGb', 'whitelistApps', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ownerId', 'agentToken', 'autoCleanTemp', 'autoDefenderScan', 'autoRefreshOnConnect', 'batteryWarnPct', 'diskWarnGb', 'whitelistApps', 'createdAt', 'updatedAt'])
+        && isValidId(d.ownerId)
+        && d.agentToken is string && d.agentToken.size() >= 8 && d.agentToken.size() <= 128
+        && d.autoCleanTemp is bool
+        && d.autoDefenderScan is bool
+        && d.autoRefreshOnConnect is bool
+        && d.batteryWarnPct is int && d.batteryWarnPct >= 5 && d.batteryWarnPct <= 80
+        && d.diskWarnGb is int && d.diskWarnGb >= 5 && d.diskWarnGb <= 200
+        && isBoundedStringList(d.whitelistApps, 20)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    // ---- Collections ----
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+    }
+
+    match /locations/{locationId} {
+      allow get: if isSignedIn() && isValidId(locationId) && isOwnerOrAdmin(existing().ownerId);
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(locationId)
+        && isValidLocation(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(locationId)
+        && isValidLocation(incoming())
+        && isOwnerOrAdmin(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'description', 'sortOrder', 'updatedAt'])
+        );
+      allow delete: if isAdmin() && isValidId(locationId);
+    }
+
+    match /laptops/{laptopId} {
+      allow get: if isSignedIn() && isValidId(laptopId) && isOwnerOrAdmin(existing().ownerId);
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(laptopId)
+        && isValidLaptop(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(laptopId)
+        && isValidLaptop(incoming())
+        && isOwnerOrAdmin(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'code', 'locationKey', 'usageStatus', 'hostname', 'rustdeskId',
+            'chassisType', 'identifyingMarks', 'model', 'os', 'cpu', 'gpu',
+            'ramGb', 'diskTotalGb', 'ssdFreeGb', 'batteryWearPct', 'batteryCycles',
+            'powerOnline', 'powerTier', 'healthStatus', 'autoHealthStatus',
+            'manualOverrideReason', 'summaryShort', 'summaryMaster', 'upgradeAdvice',
+            'defenderStatus', 'unsecuredAccount', 'smartWarning', 'criticalErrorsCount',
+            'flags', 'actionsForCoord', 'actionsForMaster', 'installedGames', 'startupItems',
+            'compatibility', 'manualCheck', 'rawReportSnippet',
+            'agentConnected', 'lastSeenAtIso', 'lastReportAtIso', 'updatedAt'
+          ])
+        );
+      allow delete: if isSignedIn() && isValidId(laptopId) && isOwnerOrAdmin(existing().ownerId);
+
+      // Master Gate subcollection for historical diagnostic snapshots
+      match /reports/{reportId} {
+        allow get: if isSignedIn()
+          && isValidId(laptopId)
+          && isValidId(reportId)
+          && isOwnerOrAdmin(get(/databases/$(database)/documents/laptops/$(laptopId)).data.ownerId);
+        allow list: if isSignedIn()
+          && (existing().ownerId == request.auth.uid || isAdmin())
+          && isOwnerOrAdmin(get(/databases/$(database)/documents/laptops/$(laptopId)).data.ownerId);
+        allow create: if isSignedIn()
+          && isValidId(laptopId)
+          && isValidId(reportId)
+          && isValidReport(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/laptops/$(laptopId))
+          && isOwnerOrAdmin(get(/databases/$(database)/documents/laptops/$(laptopId)).data.ownerId);
+        allow delete: if isSignedIn()
+          && isValidId(laptopId)
+          && isValidId(reportId)
+          && isOwnerOrAdmin(get(/databases/$(database)/documents/laptops/$(laptopId)).data.ownerId);
+      }
+    }
+
+    match /agent_commands/{commandId} {
+      allow get: if isSignedIn() && isValidId(commandId) && isOwnerOrAdmin(existing().ownerId);
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(commandId)
+        && isValidCommand(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'queued'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/laptops/$(incoming().laptopId));
+      allow update: if isSignedIn()
+        && isValidId(commandId)
+        && isValidCommand(incoming())
+        && isOwnerOrAdmin(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().laptopId == existing().laptopId
+        && incoming().commandType == existing().commandType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'done'
+            && existing().status != 'error'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultMessage', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(commandId) && isOwnerOrAdmin(existing().ownerId);
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isOwnerOrAdmin(existing().ownerId);
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/laptops/$(incoming().laptopId));
+      allow update: if isSignedIn()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && isOwnerOrAdmin(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().laptopId == existing().laptopId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['minutes', 'category', 'locationKey', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(logId) && isOwnerOrAdmin(existing().ownerId);
+    }
+
+    match /school_settings/{settingsId} {
+      allow get: if isSignedIn() && isValidId(settingsId) && isOwnerOrAdmin(existing().ownerId);
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(settingsId)
+        && isValidSettings(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(settingsId)
+        && isValidSettings(incoming())
+        && isOwnerOrAdmin(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'agentToken', 'autoCleanTemp', 'autoDefenderScan', 'autoRefreshOnConnect',
+          'batteryWarnPct', 'diskWarnGb', 'whitelistApps', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(settingsId);
+    }
+  }
+}

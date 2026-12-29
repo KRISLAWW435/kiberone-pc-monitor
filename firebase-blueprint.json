@@ -1,0 +1,179 @@
+{
+  "entities": {
+    "Location": {
+      "title": "Location",
+      "description": "Школьная локация KIBERone (строго Победа или Монгора)",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationKey": { "type": "string", "enum": ["pobeda", "mongora"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "address": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 400 },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "locationKey", "name", "address", "description", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Laptop": {
+      "title": "Laptop",
+      "description": "Ноутбук школы KIBERone с диагностикой, статусом использования и чек-листом осмотра",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[A-Za-z0-9_\\-]+$" },
+        "locationKey": { "type": "string", "enum": ["pobeda", "mongora"] },
+        "usageStatus": { "type": "string", "enum": ["active", "reserve", "repair"] },
+        "hostname": { "type": "string", "maxLength": 80 },
+        "rustdeskId": { "type": "string", "maxLength": 40 },
+        "chassisType": { "type": "string", "enum": ["dark_office", "silver_ultrabook", "black_gaming", "light_compact"] },
+        "identifyingMarks": { "type": "string", "maxLength": 300 },
+        "model": { "type": "string", "maxLength": 160 },
+        "os": { "type": "string", "maxLength": 160 },
+        "cpu": { "type": "string", "maxLength": 160 },
+        "gpu": { "type": "string", "maxLength": 200 },
+        "ramGb": { "type": "number" },
+        "diskTotalGb": { "type": "number" },
+        "ssdFreeGb": { "type": "number" },
+        "batteryWearPct": { "type": "number" },
+        "batteryCycles": { "type": "integer" },
+        "powerOnline": { "type": "boolean" },
+        "powerTier": { "type": "string", "enum": ["strong", "medium", "weak"] },
+        "healthStatus": { "type": "string", "enum": ["green", "yellow", "red"] },
+        "autoHealthStatus": { "type": "string", "enum": ["green", "yellow", "red"] },
+        "manualOverrideReason": { "type": "string", "maxLength": 300 },
+        "summaryShort": { "type": "string", "maxLength": 600 },
+        "summaryMaster": { "type": "string", "maxLength": 2000 },
+        "upgradeAdvice": { "type": "string", "maxLength": 800 },
+        "defenderStatus": { "type": "string", "maxLength": 120 },
+        "unsecuredAccount": { "type": "boolean" },
+        "smartWarning": { "type": "boolean" },
+        "criticalErrorsCount": { "type": "integer" },
+        "flags": { "type": "array" },
+        "actionsForCoord": { "type": "array" },
+        "actionsForMaster": { "type": "array" },
+        "installedGames": { "type": "array" },
+        "startupItems": { "type": "array" },
+        "compatibility": { "type": "object" },
+        "manualCheck": { "type": "object" },
+        "rawReportSnippet": { "type": "string", "maxLength": 12000 },
+        "agentConnected": { "type": "boolean" },
+        "lastSeenAtIso": { "type": "string", "maxLength": 40 },
+        "lastReportAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "locationKey", "usageStatus", "chassisType", "powerTier", "healthStatus", "autoHealthStatus", "createdAt", "updatedAt"]
+    },
+    "DiagnosticReport": {
+      "title": "DiagnosticReport",
+      "description": "Снимок диагностики ноутбука в истории",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "source": { "type": "string", "enum": ["upload", "agent", "demo", "manual"] },
+        "capturedAtIso": { "type": "string", "maxLength": 40 },
+        "ssdFreeGb": { "type": "number" },
+        "batteryWearPct": { "type": "number" },
+        "ramGb": { "type": "number" },
+        "healthStatus": { "type": "string", "enum": ["green", "yellow", "red"] },
+        "summaryShort": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "source", "capturedAtIso", "healthStatus", "createdAt"]
+    },
+    "AgentCommand": {
+      "title": "AgentCommand",
+      "description": "Безопасная команда из белого списка для удалённого PowerShell-агента",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "laptopId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "laptopCode": { "type": "string", "maxLength": 24 },
+        "hostname": { "type": "string", "maxLength": 80 },
+        "commandType": {
+          "type": "string",
+          "enum": [
+            "clean_temp",
+            "reset_network",
+            "defender_quick_scan",
+            "check_system_files",
+            "trim_startup",
+            "identify_screen",
+            "reboot_graceful",
+            "collect_report_now"
+          ]
+        },
+        "status": { "type": "string", "enum": ["queued", "sent", "done", "error"] },
+        "initiatedBy": { "type": "string", "enum": ["coordinator", "auto_rule"] },
+        "resultMessage": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "laptopId", "laptopCode", "hostname", "commandType", "status", "initiatedBy", "resultMessage", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Агрегированное дневное время работы в программах на ноутбуке",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "laptopId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "laptopCode": { "type": "string", "maxLength": 24 },
+        "locationKey": { "type": "string", "enum": ["pobeda", "mongora"] },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "appName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["study", "browser", "game", "system"] },
+        "minutes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "laptopId", "laptopCode", "locationKey", "date", "appName", "category", "minutes", "createdAt", "updatedAt"]
+    },
+    "SchoolSettings": {
+      "title": "SchoolSettings",
+      "description": "Настройки школы: токен агента, авто-правила устранения ошибок и белый список программ",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentToken": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "autoCleanTemp": { "type": "boolean" },
+        "autoDefenderScan": { "type": "boolean" },
+        "autoRefreshOnConnect": { "type": "boolean" },
+        "batteryWarnPct": { "type": "integer" },
+        "diskWarnGb": { "type": "integer" },
+        "whitelistApps": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "agentToken", "autoCleanTemp", "autoDefenderScan", "autoRefreshOnConnect", "batteryWarnPct", "diskWarnGb", "whitelistApps", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/locations/{locationId}": {
+      "schema": { "$ref": "#/entities/Location" },
+      "description": "Две школьные локации: Победа и Монгора"
+    },
+    "/laptops/{laptopId}": {
+      "schema": { "$ref": "#/entities/Laptop" },
+      "description": "Реестр школьных ноутбуков"
+    },
+    "/laptops/{laptopId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/DiagnosticReport" },
+      "description": "История диагностических снимков ноутбука"
+    },
+    "/agent_commands/{commandId}": {
+      "schema": { "$ref": "#/entities/AgentCommand" },
+      "description": "Очередь и журнал безопасных удалённых команд"
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Дневная сводка времени работы в программах"
+    },
+    "/school_settings/{settingsId}": {
+      "schema": { "$ref": "#/entities/SchoolSettings" },
+      "description": "Настройки токена агента и правил авто-лечения"
+    }
+  }
+}
