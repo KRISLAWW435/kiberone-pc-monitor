@@ -391,6 +391,19 @@ export async function readSyncScreens(
         // Ignore single file read failure (e.g. file currently being written by Google Drive)
       }
     }
+
+    // Also include active-window / online heartbeat metadata even if screenshots are off
+    for (const [stem, meta] of Object.entries(metaByStem)) {
+      const hostKey = (meta.hostname || stem).toUpperCase();
+      if (result[hostKey]) continue;
+      result[hostKey] = {
+        hostname: hostKey,
+        capturedAtIso: meta.capturedAtIso || '',
+        activeApp: meta.activeApp || '',
+        activeWindowTitle: meta.activeWindowTitle || '',
+        imageUrl: '',
+      };
+    }
   } catch {
     // Folder missing or inaccessible
   }

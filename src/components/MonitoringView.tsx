@@ -278,7 +278,7 @@ export function MonitoringView({
                 onChange={(e) => setOnlyWithScreens(e.target.checked)}
                 className="accent-[#2563EB]"
               />
-              Только со снимком
+              Только с данными
             </label>
           </div>
 
@@ -388,10 +388,26 @@ export function MonitoringView({
                         Развернуть
                       </span>
                     </>
+                  ) : frame ? (
+                    <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center bg-gradient-to-b from-slate-900 to-slate-950 space-y-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
+                        <span className={`w-2 h-2 rounded-full ${dotCls}`} />
+                        {fresh.tone === 'live' ? 'В сети · активное окно' : 'Последнее активное окно'}
+                      </span>
+                      <div className="text-sm font-semibold text-white line-clamp-2 max-w-[90%]">
+                        {frame.activeWindowTitle || frame.activeApp || 'Рабочий стол Windows'}
+                      </div>
+                      {frame.activeApp && (
+                        <div className="text-[11px] font-mono text-slate-400">{frame.activeApp}</div>
+                      )}
+                      <div className="text-[11px] text-slate-400 pt-1">
+                        Нажмите «Управлять», чтобы открыть живой экран Google
+                      </div>
+                    </div>
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-slate-400 space-y-1.5">
                       <Monitor className="w-7 h-7 opacity-50" />
-                      <div className="text-xs font-medium text-slate-300">Снимок экрана ещё не поступил</div>
+                      <div className="text-xs font-medium text-slate-300">Данные ещё не поступили</div>
                       <div className="text-[11px] text-slate-400 max-w-[230px] leading-snug">
                         {laptop.hostname
                           ? 'Обновите агент на этом ноутбуке (раз в 1 мин) и дождитесь синхронизации'
@@ -579,11 +595,24 @@ export function MonitoringView({
                   alt={`Экран ${expandedItem.laptop.code}`}
                   className="max-h-[78vh] w-auto max-w-full object-contain rounded-lg"
                 />
+              ) : expandedItem.frame ? (
+                <div className="py-20 text-center text-slate-300 space-y-2.5">
+                  <Monitor className="w-10 h-10 mx-auto text-emerald-400 opacity-80" />
+                  <div className="text-base font-semibold text-white">
+                    {expandedItem.frame.activeWindowTitle || expandedItem.frame.activeApp || 'Рабочий стол Windows'}
+                  </div>
+                  {expandedItem.frame.activeApp && (
+                    <div className="text-xs font-mono text-slate-400">Программа: {expandedItem.frame.activeApp}</div>
+                  )}
+                  <div className="text-xs text-slate-400 max-w-md mx-auto">
+                    Скриншоты сейчас выключены (чтобы не срабатывал антивирус Windows). Нажмите «Управлять (Google)» сверху, чтобы открыть живой экран.
+                  </div>
+                </div>
               ) : (
                 <div className="py-20 text-center text-slate-400 space-y-2">
                   <Monitor className="w-10 h-10 mx-auto opacity-40" />
                   <div className="text-sm font-medium text-slate-200">
-                    Для {expandedItem.laptop.code} ещё нет снимка экрана
+                    Для {expandedItem.laptop.code} ещё нет данных мониторинга
                   </div>
                   <div className="text-xs text-slate-400">
                     Но вы можете сразу открыть экран через кнопку «Управлять (Google)» справа сверху.

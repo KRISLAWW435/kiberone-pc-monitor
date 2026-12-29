@@ -121,8 +121,8 @@ export function UploadAgentView({
   const [targetRustdesk, setTargetRustdesk] = useState('');
   const [saving, setSaving] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [includeGoogleRemote, setIncludeGoogleRemote] = useState(true);
-  const [includeScreenMonitor, setIncludeScreenMonitor] = useState(true);
+  const [includeGoogleRemote, setIncludeGoogleRemote] = useState(false);
+  const [includeScreenMonitor, setIncludeScreenMonitor] = useState(false);
   const [includeRustdesk, setIncludeRustdesk] = useState(false);
   const canPickFolder = supportsDirectoryPicker();
 
@@ -816,8 +816,8 @@ export function UploadAgentView({
                     <div className="text-sm font-medium text-[#111827]">2. Фоновый агент для общей папки</div>
                     <div className="text-xs text-[#64748B]">
                       {includeScreenMonitor
-                        ? 'Снимки экрана и команды каждую 1 минуту; полный отчёт железа — каждые 5 минут'
-                        : 'Автозапуск каждые 5 минут: отчёты, активность и безопасные команды через диск'}
+                        ? 'Каждую 1 минуту: статус, открытая программа, команды и скриншоты; полный отчёт — раз в 5 мин'
+                        : 'Каждую 1 минуту: онлайн-статус, открытая программа и быстрые команды; полный отчёт — раз в 5 мин (без срабатываний антивируса)'}
                     </div>
                   </div>
                   <button
@@ -848,7 +848,7 @@ export function UploadAgentView({
                     className="mt-0.5 h-4 w-4 accent-[#2563EB]"
                   />
                   <span className="text-xs text-[#475569] leading-snug">
-                    <span className="font-medium text-[#111827]">Снимки экрана раз в минуту для вкладки «Мониторинг»</span> — передаёт сжатый скриншот и название открытой программы (а заодно ускоряет команды до ~1 минуты).
+                    <span className="font-medium text-[#111827]">Включить скриншоты экрана (необязательно)</span> — стандартный антивирус Windows иногда ложно блокирует скрипты со снятием экрана. Если нужно смотреть картинку — используйте только при добавленной папке <span className="font-mono">C:\ProgramData\KIBERoneAgent</span> в исключения Windows Security.
                   </span>
                 </label>
                 <label className="flex items-start gap-2.5 pt-2 border-t border-[#F1F5F9] cursor-pointer">
