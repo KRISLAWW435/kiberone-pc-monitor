@@ -801,7 +801,6 @@ export function UploadAgentView({
                         'KIBERone-Agent.ps1',
                         buildFolderAgentPs1(
                           syncFolderPath,
-                          false,
                           includeGoogleRemote,
                           includeScreenMonitor,
                         ),

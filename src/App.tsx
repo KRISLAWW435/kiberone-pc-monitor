@@ -103,6 +103,7 @@ interface ToastState {
 const IGNORED_REPORTS_KEY = 'kiberone_ignored_reports_v1';
 const PENDING_REPORTS_KEY = 'kiberone_pending_reports_v1';
 const LAST_SYNC_KEY = 'kiberone_last_sync_v1';
+const OVERRIDE_MIGRATION_KEY = 'kiberone_override_cleanup_v1';
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -291,6 +292,7 @@ const CARD_NODE_SHORT_NAMES: Record<'battery' | 'disk' | 'system' | 'security', 
 function reconcileLaptopDiagnostics(
   lap: LaptopRecord,
   s?: Pick<SchoolSettings, 'batteryWarnPct' | 'diskWarnGb'>,
+  clearStaleGenericOverride = false,
 ): LaptopRecord {
   if (lap.deletedAtIso) return lap;
   if (
@@ -319,12 +321,18 @@ function reconcileLaptopDiagnostics(
     },
     s,
   );
+  const shouldClearStale =
+    clearStaleGenericOverride &&
+    lap.manualOverrideReason === 'Выбрано вручную (Нужен ремонт)' &&
+    evalRes.autoHealthStatus !== 'red';
+  const nextManualReason = shouldClearStale ? '' : lap.manualOverrideReason;
   return {
     ...lap,
     powerTier: evalRes.powerTier,
     compatibility: evalRes.compatibility,
     autoHealthStatus: evalRes.autoHealthStatus,
-    healthStatus: lap.manualOverrideReason ? lap.healthStatus : evalRes.autoHealthStatus,
+    manualOverrideReason: nextManualReason,
+    healthStatus: nextManualReason ? lap.healthStatus : evalRes.autoHealthStatus,
     summaryShort: evalRes.summaryShort,
     summaryMaster: evalRes.summaryMaster,
     upgradeAdvice: evalRes.upgradeAdvice,
@@ -340,11 +348,20 @@ function DashboardApp() {
   const [locations, setLocations] = useState<SchoolLocation[]>(
     initialState.locations.length === 2 ? initialState.locations : createDefaultLocations(),
   );
-  const [laptops, setLaptops] = useState<LaptopRecord[]>(() =>
-    [...initialState.laptops]
-      .map((l) => reconcileLaptopDiagnostics(l, initialState.settings))
-      .sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
-  );
+  const [laptops, setLaptops] = useState<LaptopRecord[]>(() => {
+    let shouldMigrateOverrides = false;
+    try {
+      shouldMigrateOverrides = localStorage.getItem(OVERRIDE_MIGRATION_KEY) !== '1';
+      if (shouldMigrateOverrides) {
+        localStorage.setItem(OVERRIDE_MIGRATION_KEY, '1');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [...initialState.laptops]
+      .map((l) => reconcileLaptopDiagnostics(l, initialState.settings, shouldMigrateOverrides))
+      .sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true }));
+  });
   const [commands, setCommands] = useState<AgentCommandRecord[]>(initialState.commands);
   const [activityLogs, setActivityLogs] = useState<ActivityLogRecord[]>(initialState.activityLogs);
   const [snapshots, setSnapshots] = useState<Record<string, DiagnosticSnapshot[]>>(initialState.snapshots);
@@ -988,9 +1005,15 @@ function DashboardApp() {
       batteryCycles: parsed.batteryCycles,
       powerOnline: parsed.powerOnline,
       powerTier: evalRes.powerTier,
-      healthStatus: existing?.manualOverrideReason ? existing.healthStatus : evalRes.autoHealthStatus,
+      healthStatus:
+        existing?.manualOverrideReason && !existing.manualOverrideReason.startsWith('Выбрано вручную (')
+          ? existing.healthStatus
+          : evalRes.autoHealthStatus,
       autoHealthStatus: evalRes.autoHealthStatus,
-      manualOverrideReason: existing?.manualOverrideReason || '',
+      manualOverrideReason:
+        existing?.manualOverrideReason && !existing.manualOverrideReason.startsWith('Выбрано вручную (')
+          ? existing.manualOverrideReason
+          : '',
       summaryShort: evalRes.summaryShort,
       summaryMaster: evalRes.summaryMaster,
       upgradeAdvice: evalRes.upgradeAdvice,
@@ -1877,6 +1900,11 @@ function DashboardApp() {
                               <p className="text-xs text-[#475569] line-clamp-2 leading-relaxed mt-1.5">
                                 {lap.summaryShort}
                               </p>
+                              {lap.manualOverrideReason && lap.healthStatus !== lap.autoHealthStatus && (
+                                <p className="text-[11px] text-[#B45309] mt-1.5 truncate">
+                                  Вручную: {lap.manualOverrideReason} (по отчёту: {HEALTH_LABELS[lap.autoHealthStatus]})
+                                </p>
+                              )}
                             </div>
 
                             {lap.identifyingMarks && (

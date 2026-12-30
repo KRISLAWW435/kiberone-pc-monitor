@@ -89,7 +89,6 @@ export function buildDiagnosticPs1(): string {
 
 export function buildFolderAgentPs1(
   syncFolderPath: string,
-  _unusedRustdesk = false,
   installGoogleRemote = false,
   enableScreenMonitor = false,
 ): string {

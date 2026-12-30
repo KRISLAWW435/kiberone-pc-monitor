@@ -373,9 +373,6 @@ export function evaluateHealthAndAdvice(
     actionsForMaster.push('Заменить аккумуляторную батарею.');
     actionsForCoord.push('Держать ноутбук подключённым к розетке на каждом уроке.');
   }
-  if (data.criticalErrorsCount >= 10) {
-    redReasons.splice(0, 0); // Windows Event Log errors move to yellow warning below
-  }
 
   // Yellow checks (recoverable or preventive, no repair shop required)
   if (data.criticalErrorsCount >= 10) {

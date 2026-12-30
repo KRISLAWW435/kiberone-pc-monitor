@@ -660,13 +660,17 @@ export function LaptopDetailPage({
                         <button
                           key={st}
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            const customReason = overrideReason.trim();
+                            const isAuto = st === laptop.autoHealthStatus && !customReason;
+                            if (isAuto) setOverrideReason('');
                             onSave(laptop.id, {
                               healthStatus: st,
-                              manualOverrideReason:
-                                overrideReason.trim() || `Выбрано вручную (${HEALTH_LABELS[st]})`,
-                            })
-                          }
+                              manualOverrideReason: isAuto
+                                ? ''
+                                : customReason || `Выбрано вручную (${HEALTH_LABELS[st]})`,
+                            });
+                          }}
                           className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                             laptop.healthStatus === st
                               ? 'bg-white text-[#111827] shadow-xs'
@@ -736,6 +740,28 @@ export function LaptopDetailPage({
                     }`}
                   >
                     {fixHeadline}
+                  </div>
+                )}
+
+                {laptop.manualOverrideReason && laptop.healthStatus !== laptop.autoHealthStatus && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E]">
+                    <span>
+                      Сверху статус выбран вручную («{laptop.manualOverrideReason}»). По точному расчёту отчёта:{' '}
+                      <strong>{HEALTH_LABELS[laptop.autoHealthStatus]}</strong>.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOverrideReason('');
+                        onSave(laptop.id, {
+                          healthStatus: laptop.autoHealthStatus,
+                          manualOverrideReason: '',
+                        });
+                      }}
+                      className="font-medium text-[#2563EB] hover:underline whitespace-nowrap"
+                    >
+                      Вернуть автооценку
+                    </button>
                   </div>
                 )}
 
