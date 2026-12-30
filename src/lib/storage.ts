@@ -240,6 +240,20 @@ export async function saveDbSnapshotToFolder(root: FolderHandleLike, state: Pers
   await w.close();
 }
 
+export async function saveLauncherConfigToFolder(
+  root: FolderHandleLike,
+  payload: Record<string, unknown>,
+  hostname?: string,
+): Promise<string> {
+  const safeHost = (hostname || '').trim().toUpperCase().replace(/[^A-Z0-9_\-]/g, '');
+  const fileName = safeHost ? `launcher_config_${safeHost}.json` : 'launcher_config.json';
+  const fh = await root.getFileHandle(fileName, { create: true });
+  const w = await fh.createWritable();
+  await w.write(JSON.stringify(payload, null, 2));
+  await w.close();
+  return fileName;
+}
+
 export interface FolderSyncOutput {
   remoteDb: PersistedState | null;
   incomingReports: Array<PendingAgentReport & { sourceFileName: string }>;

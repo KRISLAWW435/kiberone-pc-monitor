@@ -15,6 +15,7 @@ import {
   Laptop,
   LayoutGrid,
   List,
+  Lock,
   MapPin,
   Monitor,
   MonitorCheck,
@@ -39,6 +40,7 @@ import {
   type DiagnosticSnapshot,
   type HealthStatus,
   type LaptopRecord,
+  type LauncherConfig,
   type LiveScreenFrame,
   type LocationKey,
   type PendingAgentReport,
@@ -68,6 +70,7 @@ import {
   readSyncFolder,
   readSyncScreens,
   saveDbSnapshotToFolder,
+  saveLauncherConfigToFolder,
   saveFolderHandleToIdb,
   saveLocalState,
   supportsDirectoryPicker,
@@ -80,6 +83,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { HoverTooltip } from './components/HoverTooltip';
 import { LaptopImage } from './components/LaptopImage';
 import { LaptopDetailPage } from './components/LaptopDetailPage';
+import { LauncherView } from './components/LauncherView';
 import { LocationsView } from './components/LocationsView';
 import { MonitoringView } from './components/MonitoringView';
 import { UploadAgentView } from './components/UploadAgentView';
@@ -87,7 +91,7 @@ import { ActivityView } from './components/ActivityView';
 import { TrashView } from './components/TrashView';
 import { AddLaptopModal } from './components/AddLaptopModal';
 
-type NavSection = 'laptops' | 'monitoring' | 'locations' | 'agent' | 'activity' | 'trash';
+type NavSection = 'laptops' | 'monitoring' | 'launcher' | 'locations' | 'agent' | 'activity' | 'trash';
 type SortOption =
   | 'code_asc'
   | 'power_desc'
@@ -1044,6 +1048,52 @@ function DashboardApp() {
     }
   };
 
+  const handleSaveLauncherConfigToFolder = async (
+    payload: Record<string, unknown>,
+    hostname?: string,
+  ) => {
+    const handle = folderHandleRef.current;
+    if (!handle) {
+      notify('Сначала подключите общую папку в разделе «Агент и отчёты».', 'info');
+      return;
+    }
+    try {
+      const perm = await ensureFolderPermission(handle, true);
+      if (perm !== 'granted') {
+        setFolderPermissionNeeded(true);
+        notify('Разрешите браузеру запись в папку синхронизации.', 'info');
+        return;
+      }
+      setFolderPermissionNeeded(false);
+      const fileName = await saveLauncherConfigToFolder(handle, payload, hostname);
+      setLastSyncAtIso(new Date().toISOString());
+      notify(`Правила лаунчера сохранены в ${fileName}`, 'success');
+    } catch {
+      notify('Не удалось записать файл правил лаунчера. Проверьте права доступа.', 'error');
+    }
+  };
+
+  const handleSaveLaptopLauncher = async (laptopId: string, config?: LauncherConfig) => {
+    await handleSaveLaptop(laptopId, { launcherConfig: config });
+    notify(
+      config ? 'Индивидуальные правила ноутбука сохранены' : 'Ноутбук переведён на общий шаблон лаунчера',
+      'success',
+    );
+  };
+
+  const handleUnlockBrowsers = async (laptop?: LaptopRecord) => {
+    const targets = laptop
+      ? [laptop]
+      : activeLaptops.filter((l) => Boolean(l.hostname));
+    if (targets.length === 0) {
+      notify('Ограничения отключены в настройках. Для ноутбуков без агента запустите «Сброс браузеров».', 'info');
+      return;
+    }
+    for (const target of targets) {
+      await handleQueueCommand(target, 'unlock_browsers');
+    }
+  };
+
   const handleUpdateLocation = async (
     loc: SchoolLocation,
     updates: { name: string; address: string; description: string },
@@ -1480,6 +1530,10 @@ function DashboardApp() {
               : { Scratch: 'great', Python: 'great', Figma: 'great', Minecraft: 'ok', Roblox: 'ok', Blender: 'ok', Unity: 'slow' },
           manualCheck: raw.manualCheck && typeof raw.manualCheck === 'object' ? raw.manualCheck : DEFAULT_MANUAL_CHECK,
           rawReportSnippet: String(raw.rawReportSnippet || '').slice(0, 12000),
+          launcherConfig:
+            raw.launcherConfig && typeof raw.launcherConfig === 'object'
+              ? (raw.launcherConfig as LauncherConfig)
+              : undefined,
           agentConnected: Boolean(raw.agentConnected),
           lastSeenAtIso: String(raw.lastSeenAtIso || '').slice(0, 40),
           lastReportAtIso: String(raw.lastReportAtIso || '').slice(0, 40),
@@ -1613,6 +1667,12 @@ function DashboardApp() {
       hint: 'Показывает, какие ноутбуки сейчас в сети, какая программа или сайт открыты у ученика и снимки экранов.',
     },
     {
+      id: 'launcher',
+      label: 'Лаунчер',
+      icon: Lock,
+      hint: 'Лёгкий лаунчер урока: выбор разрешённых программ, папок и сайтов (с замочком по PIN-коду или режимом «Чистый стол») для всех браузеров сразу.',
+    },
+    {
       id: 'locations',
       label: 'Локации',
       icon: MapPin,
@@ -1646,13 +1706,15 @@ function DashboardApp() {
         ? 'Ноутбуки'
         : section === 'monitoring'
           ? 'Мониторинг экранов'
-          : section === 'locations'
-            ? 'Локации'
-            : section === 'agent'
-              ? 'Агент и отчёты'
-              : section === 'activity'
-                ? 'Аналитика активности'
-                : 'Корзина';
+          : section === 'launcher'
+            ? 'Лаунчер урока'
+            : section === 'locations'
+              ? 'Локации'
+              : section === 'agent'
+                ? 'Агент и отчёты'
+                : section === 'activity'
+                  ? 'Аналитика активности'
+                  : 'Корзина';
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col lg:flex-row">
@@ -2303,6 +2365,20 @@ function DashboardApp() {
             />
           )}
 
+          {section === 'launcher' && (
+            <LauncherView
+              laptops={activeLaptops}
+              settings={settings}
+              syncFolderPath={syncFolderPath}
+              connectedFolderName={connectedFolderName}
+              onUpdateSettings={handleUpdateSettings}
+              onSaveLaptopLauncher={handleSaveLaptopLauncher}
+              onSaveLauncherConfigToFolder={handleSaveLauncherConfigToFolder}
+              onUnlockBrowsers={handleUnlockBrowsers}
+              onNotify={notify}
+            />
+          )}
+
           {section === 'agent' && (
             <UploadAgentView
               laptops={activeLaptops}
@@ -2357,7 +2433,7 @@ function DashboardApp() {
       </div>
 
       {/* Mobile Bottom Nav */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 h-14 bg-white border-t border-[#E5E7EB] flex items-center justify-around z-30 no-print">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 h-14 bg-white border-t border-[#E5E7EB] flex items-center justify-around overflow-x-auto z-30 no-print">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;

@@ -913,6 +913,62 @@ export function getNextLaptopCode(existingCodes: string[]): string {
   return `NB-${String(maxNum + 1).padStart(2, '0')}`;
 }
 
+const SOFTWARE_NOISE_PATTERNS = [
+  /visual c\+\+/i,
+  /redistributable/i,
+  /\.net (framework|runtime|desktop|sdk)/i,
+  /windows sdk/i,
+  /update for /i,
+  /security update/i,
+  /\bkb\d{5,}/i,
+  /driver package/i,
+  /vulkan runtime/i,
+  /webview2/i,
+  /app installer/i,
+  /directx/i,
+  /intel\(r\) (management|chipset|serial|rapid)/i,
+  /realtek high definition/i,
+  /hotfix/i,
+  /language pack/i,
+  /mui/i,
+];
+
+export function extractInstalledSoftwareList(
+  rawReportSnippet?: string,
+  extraGames: string[] = [],
+): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (name: string) => {
+    const clean = name.trim().slice(0, 80);
+    if (!clean || clean.length < 2) return;
+    if (SOFTWARE_NOISE_PATTERNS.some((p) => p.test(clean))) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(clean);
+  };
+
+  for (const g of extraGames) pushUnique(g);
+
+  if (rawReportSnippet) {
+    const lines = rawReportSnippet.split(/\r?\n/);
+    let inSection = false;
+    for (const raw of lines) {
+      const t = raw.trim();
+      if (/^===/.test(t)) {
+        if (inSection) break;
+        if (/INSTALLED SOFTWARE|ПРОГРАММЫ|СОФТ/i.test(t)) inSection = true;
+        continue;
+      }
+      if (inSection && t) pushUnique(t);
+    }
+  }
+
+  return result.sort((a, b) => a.localeCompare(b, 'ru'));
+}
+
 export function formatManagerReport(laptop: LaptopRecord, locationName: string): string {
   const statusRu = laptop.healthStatus === 'green' ? 'Зелёная зона (готов)' : laptop.healthStatus === 'yellow' ? 'Жёлтая зона (внимание)' : 'Красная зона (нужен ремонт)';
   const usageRu = laptop.usageStatus === 'active' ? 'В работе' : laptop.usageStatus === 'reserve' ? 'В резерве' : 'В ремонте';

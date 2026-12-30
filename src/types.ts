@@ -18,7 +18,8 @@ export type CommandType =
   | 'trim_startup'
   | 'identify_screen'
   | 'reboot_graceful'
-  | 'collect_report_now';
+  | 'collect_report_now'
+  | 'unlock_browsers';
 
 export interface SchoolLocation {
   id: string;
@@ -85,6 +86,7 @@ export interface LaptopRecord {
   compatibility: Record<string, ProgramFit>;
   manualCheck: ManualCheck;
   rawReportSnippet: string;
+  launcherConfig?: LauncherConfig;
   agentConnected: boolean;
   lastSeenAtIso: string;
   lastReportAtIso: string;
@@ -142,7 +144,79 @@ export interface SchoolSettings {
   batteryWarnPct: number;
   diskWarnGb: number;
   whitelistApps: string[];
+  launcher?: LauncherConfig;
 }
+
+export type LauncherDisplayMode = 'lock' | 'clean';
+export type LauncherBrowserMode = 'whitelist' | 'none';
+
+export interface LauncherAppItem {
+  id: string;
+  name: string;
+  target: string;
+  allowed: boolean;
+}
+
+export interface LauncherFolderItem {
+  id: string;
+  name: string;
+  path: string;
+  allowed: boolean;
+}
+
+export interface LauncherSiteItem {
+  id: string;
+  name: string;
+  url: string;
+  domain: string;
+  allowed: boolean;
+}
+
+export interface LauncherConfig {
+  lessonTitle: string;
+  displayMode: LauncherDisplayMode;
+  browserMode: LauncherBrowserMode;
+  mentorPin: string;
+  restartBrowsersOnApply: boolean;
+  apps: LauncherAppItem[];
+  folders: LauncherFolderItem[];
+  sites: LauncherSiteItem[];
+}
+
+export const DEFAULT_LAUNCHER_CONFIG: LauncherConfig = {
+  lessonTitle: 'Урок KIBERone',
+  displayMode: 'lock',
+  browserMode: 'whitelist',
+  mentorPin: '1234',
+  restartBrowsersOnApply: true,
+  apps: [
+    { id: 'app_scratch', name: 'Scratch 3', target: 'Scratch', allowed: true },
+    { id: 'app_vscode', name: 'VS Code', target: 'Code.exe', allowed: true },
+    { id: 'app_figma', name: 'Figma', target: 'Figma.exe', allowed: true },
+    { id: 'app_chrome', name: 'Google Chrome', target: 'chrome.exe', allowed: true },
+    { id: 'app_edge', name: 'Microsoft Edge', target: 'msedge.exe', allowed: false },
+    { id: 'app_roblox_studio', name: 'Roblox Studio', target: 'RobloxStudio', allowed: false },
+    { id: 'app_blender', name: 'Blender 3D', target: 'blender.exe', allowed: false },
+    { id: 'app_unity', name: 'Unity Hub', target: 'Unity Hub.exe', allowed: false },
+    { id: 'app_steam', name: 'Steam / Игры', target: 'steam.exe', allowed: false },
+    { id: 'app_roblox_play', name: 'Roblox Player (игра)', target: 'RobloxPlayer', allowed: false },
+  ],
+  folders: [
+    { id: 'fld_projects', name: 'Проекты учеников', path: '%USERPROFILE%\\Desktop\\Проекты', allowed: true },
+    { id: 'fld_docs', name: 'Документы', path: '%USERPROFILE%\\Documents', allowed: true },
+    { id: 'fld_downloads', name: 'Загрузки', path: '%USERPROFILE%\\Downloads', allowed: false },
+  ],
+  sites: [
+    { id: 'site_scratch', name: 'Scratch Online', url: 'https://scratch.mit.edu', domain: 'scratch.mit.edu', allowed: true },
+    { id: 'site_figma', name: 'Figma', url: 'https://www.figma.com', domain: 'figma.com', allowed: true },
+    { id: 'site_kiberone', name: 'KIBERone', url: 'https://kiber-one.com', domain: 'kiber-one.com', allowed: true },
+    { id: 'site_tinkercad', name: 'Tinkercad', url: 'https://www.tinkercad.com', domain: 'tinkercad.com', allowed: false },
+    { id: 'site_replit', name: 'Replit', url: 'https://replit.com', domain: 'replit.com', allowed: false },
+    { id: 'site_stepik', name: 'Stepik', url: 'https://stepik.org', domain: 'stepik.org', allowed: false },
+    { id: 'site_github', name: 'GitHub', url: 'https://github.com', domain: 'github.com', allowed: false },
+    { id: 'site_roblox', name: 'Roblox (портал игр)', url: 'https://www.roblox.com', domain: 'roblox.com', allowed: false },
+  ],
+};
 
 export interface PendingAgentReport {
   id: string;
@@ -269,6 +343,11 @@ export const SAFE_COMMANDS_META: Array<{
     type: 'collect_report_now',
     label: 'Обновить отчёт сейчас',
     description: 'Запрашивает свежую сводку железа, батареи и программ.',
+  },
+  {
+    type: 'unlock_browsers',
+    label: 'Снять блокировку сайтов',
+    description: 'Одним нажатием возвращает обычный доступ ко всем сайтам во всех браузерах после урока.',
   },
   {
     type: 'reboot_graceful',
