@@ -22,6 +22,9 @@ export interface ParsedReportResult {
   ssdFreeGb: number;
   batteryWearPct: number;
   batteryCycles: number;
+  batteryChargePct?: number;
+  batteryRuntimeMin?: number;
+  batteryDead?: boolean;
   powerOnline: boolean;
   defenderStatus: string;
   unsecuredAccount: boolean;
@@ -32,6 +35,15 @@ export interface ParsedReportResult {
   flags: string[];
   rawReportSnippet: string;
   chassisType: ChassisType;
+}
+
+export function formatBatteryRuntime(minutes?: number): string {
+  if (minutes === undefined || !Number.isFinite(minutes) || minutes <= 0) return '';
+  const rounded = Math.round(minutes);
+  if (rounded < 60) return `~${rounded} мин`;
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  return m > 0 ? `~${h} ч ${m} мин` : `~${h} ч`;
 }
 
 const DEFAULT_WHITELIST = ['FlClashX', 'Koala-Clash'];
@@ -116,9 +128,16 @@ export function parseBatteryReportHtml(html: string): {
   hostname?: string;
   batteryWearPct?: number;
   batteryCycles?: number;
+  estimatedFullLifeMin?: number;
 } {
   if (!html) return {};
-  const result: { model?: string; hostname?: string; batteryWearPct?: number; batteryCycles?: number } = {};
+  const result: {
+    model?: string;
+    hostname?: string;
+    batteryWearPct?: number;
+    batteryCycles?: number;
+    estimatedFullLifeMin?: number;
+  } = {};
 
   const strip = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -156,6 +175,24 @@ export function parseBatteryReportHtml(html: string): {
   const cycles = Math.round(extractNumber(cyclesStr));
   if (cycles > 0) {
     result.batteryCycles = Math.min(20000, cycles);
+  }
+
+  // Extract "Battery life estimates" -> "Since OS install" -> AT FULL CHARGE (Active)
+  const lifeSection = html.match(/Battery life estimates[\s\S]*?<table[\s\S]*?<\/table>/i)?.[0];
+  if (lifeSection) {
+    const rows = lifeSection.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+    const targetRow =
+      rows.find((r) => /Since OS install|С момента установки/i.test(strip(r))) ||
+      rows.find((r) => /\b\d+:\d{2}:\d{2}\b/.test(strip(r)));
+    if (targetRow) {
+      const hmMatch = strip(targetRow).match(/\b(\d{1,2}):(\d{2}):(\d{2})\b/);
+      if (hmMatch) {
+        const mins = Number(hmMatch[1]) * 60 + Number(hmMatch[2]);
+        if (mins > 0 && mins <= 1440) {
+          result.estimatedFullLifeMin = mins;
+        }
+      }
+    }
   }
 
   return result;
@@ -248,7 +285,28 @@ export function parseDiagnosticText(
   const batteryWearPct = bat.batteryWearPct ?? 0;
   const batteryCycles = bat.batteryCycles ?? 0;
 
-  if (batteryWearPct >= 25) flags.push(`Повышенный износ АКБ (${batteryWearPct}%)`);
+  const chargePctStr = kv(/^(?:BATTERY_CHARGE_PCT|Заряд АКБ)\s*:\s*(.+)$/i);
+  const chargePctNum = chargePctStr ? Math.round(extractFloat(chargePctStr)) : -1;
+  const batteryChargePct = chargePctStr && chargePctNum >= 0 && chargePctNum <= 100 ? chargePctNum : undefined;
+
+  const runtimeStr = kv(/^(?:BATTERY_RUNTIME_MIN|Время работы АКБ)\s*:\s*(.+)$/i);
+  const runtimeNum = runtimeStr ? Math.round(extractFloat(runtimeStr)) : -1;
+  const batteryRuntimeMin =
+    runtimeStr && runtimeNum > 0 && runtimeNum <= 2000
+      ? runtimeNum
+      : bat.estimatedFullLifeMin;
+
+  const batDeadStr = kv(/^(?:BATTERY_DEAD|АКБ неисправна)\s*:\s*(.+)$/i);
+  const batPresentStr = kv(/^(?:BATTERY_PRESENT|АКБ обнаружена)\s*:\s*(.+)$/i);
+  const explicitDead = /true|да|yes|1/i.test(batDeadStr);
+  const explicitMissing = /false|нет|no|0/i.test(batPresentStr);
+  const batteryDead =
+    explicitDead ||
+    explicitMissing ||
+    (bat.estimatedFullLifeMin !== undefined && bat.estimatedFullLifeMin > 0 && bat.estimatedFullLifeMin < 15);
+
+  if (batteryDead) flags.push('Батарея не держит заряд (0% от сети или отсутствует)');
+  else if (batteryWearPct >= 25) flags.push(`Повышенный износ АКБ (${batteryWearPct}%)`);
   if (ssdFreeGb > 0 && ssdFreeGb < 25) flags.push(`Мало места на SSD (${ssdFreeGb} ГБ)`);
   if (unsecuredAccount) flags.push('Учётная запись без пароля');
   if (defenderStatus === 'Defender выключен') flags.push('Антивирус отключён');
@@ -258,7 +316,9 @@ export function parseDiagnosticText(
   const snippetParts = [text.slice(0, 9000)];
   if (batteryHtml) {
     snippetParts.push(
-      `\n\n--- BATTERY SUMMARY ---\nModel: ${bat.model || '-'}\nHost: ${bat.hostname || '-'}\nWear: ${batteryWearPct}%\nCycles: ${batteryCycles}`,
+      `\n\n--- BATTERY SUMMARY ---\nModel: ${bat.model || '-'}\nHost: ${bat.hostname || '-'}\nWear: ${batteryWearPct}%\nCycles: ${batteryCycles}${
+        bat.estimatedFullLifeMin ? `\nObservedLife: ${formatBatteryRuntime(bat.estimatedFullLifeMin)}` : ''
+      }`,
     );
   }
 
@@ -273,6 +333,9 @@ export function parseDiagnosticText(
     ssdFreeGb,
     batteryWearPct,
     batteryCycles,
+    batteryChargePct,
+    batteryRuntimeMin,
+    batteryDead: batteryDead || undefined,
     powerOnline,
     defenderStatus,
     unsecuredAccount,
@@ -321,6 +384,9 @@ export function evaluateHealthAndAdvice(
     ramGb: number;
     ssdFreeGb: number;
     batteryWearPct: number;
+    batteryChargePct?: number;
+    batteryRuntimeMin?: number;
+    batteryDead?: boolean;
     powerOnline: boolean;
     smartWarning: boolean;
     defenderStatus: string;
@@ -331,6 +397,7 @@ export function evaluateHealthAndAdvice(
     gpu: string;
     cpu: string;
     manualCheck: ManualCheck;
+    rawReportSnippet?: string;
   },
   settings?: Pick<SchoolSettings, 'batteryWarnPct' | 'diskWarnGb'>,
 ): {
@@ -368,14 +435,29 @@ export function evaluateHealthAndAdvice(
     redReasons.push('проблема с клавиатурой');
     actionsForMaster.push('Проверить/заменить клавиатуру; временно подключить внешнюю USB.');
   }
-  if (data.batteryWearPct >= 55) {
+  if (data.batteryDead) {
+    redReasons.push('батарея не держит заряд (0% от сети)');
+    actionsForMaster.push('Заменить аккумуляторную батарею (Windows показывает 0% от сети / не заряжается).');
+    actionsForCoord.push('Без розетки ноутбук сразу выключится — до замены АКБ использовать только от сети.');
+  } else if (data.batteryRuntimeMin !== undefined && data.batteryRuntimeMin > 0 && data.batteryRuntimeMin < 15) {
+    redReasons.push(`батарея держит меньше ${data.batteryRuntimeMin} мин`);
+    actionsForMaster.push('Заменить аккумуляторную батарею (критически малое время работы от АКБ).');
+    actionsForCoord.push('Держать ноутбук подключённым к розетке на каждом уроке.');
+  } else if (data.batteryWearPct >= 55) {
     redReasons.push(`критический износ АКБ (${data.batteryWearPct}%)`);
     actionsForMaster.push('Заменить аккумуляторную батарею.');
     actionsForCoord.push('Держать ноутбук подключённым к розетке на каждом уроке.');
   }
 
+  const windowsErrs = translateWindowsErrors(data.rawReportSnippet);
+  const powerLossCount = windowsErrs.filter((e) => /kernel-power/i.test(e.rawLine)).length;
+
   // Yellow checks (recoverable or preventive, no repair shop required)
-  if (data.criticalErrorsCount >= 10) {
+  if (powerLossCount >= 3) {
+    yellowReasons.push(`частые резкие выключения питания (${powerLossCount} раз за 14д)`);
+    actionsForCoord.push('Проверьте ноутбук без розетки 10 секунд: если сразу гаснет, отметьте «Зарядка / держит батарею → Проблема» в чек-листе.');
+    actionsForMaster.push('Проверить батарею под нагрузкой и цепь питания (частые Kernel-Power 41 в журнале).');
+  } else if (data.criticalErrorsCount >= 10) {
     yellowReasons.push(`накопилось ${data.criticalErrorsCount} сбоев в журнале Windows`);
     actionsForCoord.push('Проверить, не зависает ли ноутбук на уроках, и при желании нажать «Проверка файлов Windows».');
     actionsForMaster.push('Посмотреть список ошибок Windows ниже и при частых зависаниях обновить драйверы.');
@@ -384,7 +466,7 @@ export function evaluateHealthAndAdvice(
   }
   if (data.batteryWearPct >= batteryWarn && data.batteryWearPct < 55) {
     yellowReasons.push(`батарея изношена на ${data.batteryWearPct}%`);
-    actionsForCoord.push('Сажать ученика ближе к розетке, нести в сервис пока не нужно.');
+    actionsForCoord.push('Сажать ученика к розетке. Если без зарядки сразу тухнет — отметьте поломку батареи в чек-листе.');
   }
   if (!data.powerOnline && data.batteryWearPct >= 30) {
     yellowReasons.push('работает от изношенной батареи');
@@ -430,7 +512,14 @@ export function evaluateHealthAndAdvice(
   if (autoHealthStatus === 'red') {
     summaryShort = `Нужен ремонт у мастера: ${redReasons.slice(0, 2).join(', ')}. Остальные узлы в порядке, но до починки лучше отложить в резерв/ремонт.`;
   } else if (autoHealthStatus === 'yellow') {
-    summaryShort = `Ноутбук рабочий, нести в ремонт не нужно. На что обратить внимание: ${yellowReasons.slice(0, 2).join(', ')} — это можно поправить самостоятельно.`;
+    const hasWearOrPowerWarning = data.batteryWearPct >= batteryWarn || powerLossCount >= 3 || !mc.usbOk || !mc.portsOk;
+    if (powerLossCount >= 3) {
+      summaryShort = `Ноутбук работает, но есть частые резкие выключения (${yellowReasons.slice(0, 2).join(', ')}). Проверьте без розетки: если сразу гаснет — отметьте поломку батареи в чек-листе.`;
+    } else if (hasWearOrPowerWarning) {
+      summaryShort = `Ноутбук рабочий от сети, но требует внимания: ${yellowReasons.slice(0, 2).join(', ')}. Программные мелочи можно поправить самим; если без розетки сразу гаснет — отметьте это в чек-листе.`;
+    } else {
+      summaryShort = `Ноутбук рабочий, нести в ремонт не нужно. На что обратить внимание: ${yellowReasons.slice(0, 2).join(', ')} — это можно поправить самостоятельно.`;
+    }
   }
 
   const tierText = powerTier === 'strong' ? 'высокая (подходит Unity и Blender)' : powerTier === 'medium' ? 'средняя (Roblox, Figma, Python)' : 'базовая (Scratch, Python)';
@@ -499,8 +588,8 @@ export function translateWindowsErrors(rawReportSnippet?: string): TranslatedSys
 
     if (/kernel-power|неждан|unexpected|reboot|перезагрузил|выключил/i.test(combined)) {
       titleRu = 'Резкое выключение или потеря питания';
-      explanationRu = 'Ноутбук выключили удержанием кнопки питания, закрыли во время работы или он полностью разрядился. Обычно это не поломка.';
-      canSelfFix = true;
+      explanationRu = 'Ноутбук резко потерял питание: выключили кнопкой, сел до нуля ИЛИ батарея не держит нагрузку без розетки. Если тухнет при отключении зарядки — нужна замена АКБ у мастера.';
+      canSelfFix = false;
     } else if (/disk|ntfs|storahci|nvme|volsnap|bad block|диск/i.test(combined)) {
       titleRu = 'Ошибка чтения или записи диска';
       explanationRu = 'Windows с трудом прочитала данные с накопителя. Если ошибка повторяется часто — лучше проверить SSD у мастера.';
@@ -561,14 +650,27 @@ export function buildLaptopDiagnosticsBreakdown(
   const windowsErrors = translateWindowsErrors(laptop.rawReportSnippet);
 
   // 1. Battery
+  const runtimeLabel = formatBatteryRuntime(laptop.batteryRuntimeMin);
   let battery: SubsystemDiagnostic;
-  if (laptop.batteryWearPct >= 55) {
+  if (!mc.chargerOk || laptop.batteryDead) {
+    battery = {
+      key: 'battery',
+      title: 'Батарея и питание',
+      status: 'error',
+      shortBadge: laptop.batteryChargePct === 0 ? '0% / АКБ !' : 'Не держит',
+      humanSummary: laptop.batteryDead
+        ? `Агент зафиксировал мёртвую батарею: ${laptop.batteryChargePct !== undefined ? `${laptop.batteryChargePct}% заряда при питании от сети (не заряжается)` : 'аккумулятор не определяется'}${laptop.batteryWearPct ? `, хотя по датчику износ ${laptop.batteryWearPct}%` : ''}.`
+        : `При осмотре отмечена поломка питания или батареи (выключается без розетки), даже если датчик показывает ${laptop.batteryWearPct}%.`,
+      advice: 'Отдайте мастеру на замену батареи или проверку разъёма питания. Программно это не чинится.',
+      fixMode: 'master',
+    };
+  } else if (laptop.batteryWearPct >= 55 || (laptop.batteryRuntimeMin !== undefined && laptop.batteryRuntimeMin > 0 && laptop.batteryRuntimeMin < 15)) {
     battery = {
       key: 'battery',
       title: 'Батарея и питание',
       status: 'error',
       shortBadge: `−${laptop.batteryWearPct}%`,
-      humanSummary: `Сильный износ аккумулятора (${laptop.batteryWearPct}%${laptop.batteryCycles ? `, ${laptop.batteryCycles} циклов` : ''}). Быстро садится без розетки.`,
+      humanSummary: `Сильный износ аккумулятора (${laptop.batteryWearPct}%${laptop.batteryCycles ? `, ${laptop.batteryCycles} циклов` : ''})${runtimeLabel ? ` · держит ${runtimeLabel}` : ''}. Быстро садится без розетки.`,
       advice: 'Пора заменить аккумулятор у мастера; пока ноутбук может работать только от розетки.',
       fixMode: 'master',
     };
@@ -578,8 +680,8 @@ export function buildLaptopDiagnosticsBreakdown(
       title: 'Батарея и питание',
       status: 'warn',
       shortBadge: `−${laptop.batteryWearPct}%`,
-      humanSummary: `Умеренный износ (${laptop.batteryWearPct}%). Это естественный износ — батарея держит чуть меньше новой, но для урока хватает.`,
-      advice: 'В ремонт нести не нужно. Сажайте ученика ближе к розетке на длинных занятиях.',
+      humanSummary: `Износ по датчику Windows ${laptop.batteryWearPct}%${laptop.batteryChargePct !== undefined ? ` · сейчас заряд ${laptop.batteryChargePct}%` : ''}${runtimeLabel ? ` · оценка работы: ${runtimeLabel}` : ''}. Иногда при таком показателе у старой батареи уже слабая ячейка и ноутбук может тухнуть без розетки.`,
+      advice: 'Проверьте без розетки 10 секунд: если держит — работайте у розетки; если сразу выключается, отметьте «Зарядка / держит батарею → Проблема» в чек-листе.',
       fixMode: 'self',
     };
   } else {
@@ -588,8 +690,8 @@ export function buildLaptopDiagnosticsBreakdown(
       title: 'Батарея и питание',
       status: 'ok',
       shortBadge: `−${laptop.batteryWearPct}%`,
-      humanSummary: `Аккумулятор в хорошем состоянии (износ ${laptop.batteryWearPct}%). ${laptop.powerOnline ? 'Сейчас подключён к сети.' : 'Спокойно держит от батареи.'}`,
-      advice: 'Работает отлично, ничего делать не нужно.',
+      humanSummary: `Аккумулятор по датчику в норме (износ ${laptop.batteryWearPct}%)${laptop.batteryChargePct !== undefined ? ` · заряд ${laptop.batteryChargePct}%` : ''}${runtimeLabel ? ` · держит ${runtimeLabel}` : ''}. ${laptop.powerOnline ? 'Сейчас подключён к сети.' : 'Работает от батареи.'}`,
+      advice: 'Если держит заряд без розетки — всё отлично. Если сразу выключается — отметьте это в чек-листе осмотра.',
       fixMode: 'none',
     };
   }
@@ -635,18 +737,25 @@ export function buildLaptopDiagnosticsBreakdown(
   // 3. System stability (errors + startup bloat + games)
   const bloatStartup = (laptop.startupItems || []).filter((item) => BLOAT_STARTUP_PATTERNS.some((p) => p.test(item)));
   const hasSeriousDiskErr = windowsErrors.some((e) => !e.canSelfFix);
+  const powerLossCount = windowsErrors.filter((e) => /kernel-power/i.test(e.rawLine)).length;
   let system: SubsystemDiagnostic;
-  if (laptop.criticalErrorsCount >= 10) {
+  if (laptop.criticalErrorsCount >= 10 || powerLossCount >= 3) {
     system = {
       key: 'system',
       title: 'Стабильность Windows',
       status: 'warn',
       shortBadge: `${laptop.criticalErrorsCount} сб.`,
-      humanSummary: `В журнале Windows за 2 недели записано ${laptop.criticalErrorsCount} сбоев${windowsErrors[0] ? ` (чаще всего: ${windowsErrors[0].titleRu.toLowerCase()})` : ''}. Само железо при этом цело.`,
-      advice: hasSeriousDiskErr
-        ? 'Если ноутбук подвисает на уроках — покажите список ошибок ниже мастеру; иначе можно нажать «Проверка файлов Windows».'
-        : 'В ремонт нести не нужно. Если ученики не жалуются на вылеты, просто проведите проверку файлов Windows с сайта.',
-      fixMode: 'self',
+      humanSummary:
+        powerLossCount >= 3
+          ? `В журнале Windows зафиксировано ${powerLossCount} резких выключений питания (Kernel-Power) — это бывает, если ноутбук сам гаснет без розетки.`
+          : `В журнале Windows за 2 недели записано ${laptop.criticalErrorsCount} сбоев${windowsErrors[0] ? ` (чаще всего: ${windowsErrors[0].titleRu.toLowerCase()})` : ''}.`,
+      advice:
+        powerLossCount >= 3
+          ? 'Отсоедините зарядку на 10 секунд: если ноутбук сразу выключается — батарея не держит нагрузку (отметьте это в чек-листе, нужен мастер).'
+          : hasSeriousDiskErr
+            ? 'Если ноутбук подвисает на уроках — покажите список ошибок ниже мастеру; иначе можно нажать «Проверка файлов Windows».'
+            : 'В ремонт нести не нужно. Если ученики не жалуются на вылеты, просто проведите проверку файлов Windows с сайта.',
+      fixMode: powerLossCount >= 3 ? 'master' : 'self',
       recommendedCommand: 'check_system_files',
       recommendedCommandLabel: 'Проверить файлы Windows',
     };
@@ -883,7 +992,7 @@ export function buildAiPromptForLaptop(
     `Видеокарта (GPU): ${laptop.gpu || '—'}`,
     `Оперативная память (ОЗУ): ${laptop.ramGb} ГБ`,
     `Диск SSD/HDD: свободно ${laptop.ssdFreeGb} ГБ из ${laptop.diskTotalGb || '?'} ГБ`,
-    `Батарея: износ ${laptop.batteryWearPct}%, циклов: ${laptop.batteryCycles || 0}, питание от сети: ${laptop.powerOnline ? 'подключено' : 'от батареи'}`,
+    `Батарея: износ ${laptop.batteryWearPct}%, циклов: ${laptop.batteryCycles || 0}${laptop.batteryChargePct !== undefined ? `, текущий заряд: ${laptop.batteryChargePct}%` : ''}${laptop.batteryRuntimeMin ? `, расчётное время работы: ${formatBatteryRuntime(laptop.batteryRuntimeMin)}` : ''}${laptop.batteryDead ? ' (АКБ мертва / не держит от сети)' : ''}, питание от сети: ${laptop.powerOnline ? 'подключено' : 'от батареи'}`,
     `SMART диска: ${laptop.smartWarning ? 'ЕСТЬ ПРЕДУПРЕЖДЕНИЕ SMART (риск отказа диска)' : 'В норме'}`,
     `Защита Windows Defender: ${laptop.defenderStatus || 'Нет данных'}`,
     `Учётная запись без пароля: ${laptop.unsecuredAccount ? 'Да' : 'Нет'}`,

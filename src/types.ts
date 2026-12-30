@@ -62,6 +62,9 @@ export interface LaptopRecord {
   ssdFreeGb: number;
   batteryWearPct: number;
   batteryCycles: number;
+  batteryChargePct?: number;
+  batteryRuntimeMin?: number;
+  batteryDead?: boolean;
   powerOnline: boolean;
   powerTier: PowerTier;
   healthStatus: HealthStatus;

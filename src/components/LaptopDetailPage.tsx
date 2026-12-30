@@ -48,6 +48,7 @@ import {
   buildLaptopDiagnosticsBreakdown,
   buildAiPromptForLaptop,
   evaluateHealthAndAdvice,
+  formatBatteryRuntime,
   formatManagerReport,
   type SubsystemDiagnostic,
 } from '../lib/diagnostics';
@@ -76,7 +77,7 @@ const CHECK_FIELDS: Array<{ key: keyof Omit<ManualCheck, 'notes'>; label: string
   { key: 'portsOk', label: 'HDMI / прочие порты' },
   { key: 'keyboardOk', label: 'Клавиатура' },
   { key: 'mouseOk', label: 'Мышка' },
-  { key: 'chargerOk', label: 'Зарядка / гнездо' },
+  { key: 'chargerOk', label: 'Зарядка / держит батарею' },
   { key: 'screenOk', label: 'Экран' },
   { key: 'soundOk', label: 'Звук / наушники' },
 ];
@@ -218,6 +219,9 @@ export function LaptopDetailPage({
         ramGb: ramNum,
         ssdFreeGb: ssdFreeNum,
         batteryWearPct: wearNum,
+        batteryChargePct: laptop.batteryChargePct,
+        batteryRuntimeMin: laptop.batteryRuntimeMin,
+        batteryDead: laptop.batteryDead,
         powerOnline: laptop.powerOnline,
         smartWarning: laptop.smartWarning,
         defenderStatus: laptop.defenderStatus,
@@ -228,6 +232,7 @@ export function LaptopDetailPage({
         gpu: draft.gpu.trim(),
         cpu: draft.cpu.trim(),
         manualCheck: nextCheck,
+        rawReportSnippet: laptop.rawReportSnippet,
       },
       settings,
     );
@@ -278,6 +283,9 @@ export function LaptopDetailPage({
         ramGb: laptop.ramGb,
         ssdFreeGb: laptop.ssdFreeGb,
         batteryWearPct: laptop.batteryWearPct,
+        batteryChargePct: laptop.batteryChargePct,
+        batteryRuntimeMin: laptop.batteryRuntimeMin,
+        batteryDead: laptop.batteryDead,
         powerOnline: laptop.powerOnline,
         smartWarning: laptop.smartWarning,
         defenderStatus: laptop.defenderStatus,
@@ -288,6 +296,7 @@ export function LaptopDetailPage({
         gpu: laptop.gpu,
         cpu: laptop.cpu,
         manualCheck: nextCheck,
+        rawReportSnippet: laptop.rawReportSnippet,
       },
       settings,
     );
@@ -900,20 +909,30 @@ export function LaptopDetailPage({
           )}
         </div>
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5">
-          <div className="text-xs text-[#64748B]">Износ батареи</div>
+          <div className="text-xs text-[#64748B]">Батарея и автономность</div>
           <div
             className={`text-2xl font-mono font-semibold tabular-nums mt-1 ${
-              laptop.batteryWearPct >= 55
+              laptop.batteryDead || laptop.batteryWearPct >= 55
                 ? 'text-[#DC2626]'
                 : laptop.batteryWearPct >= (settings?.batteryWarnPct ?? 25)
                   ? 'text-[#D97706]'
                   : 'text-[#16A34A]'
             }`}
           >
-            {laptop.batteryWearPct}%
+            {laptop.batteryDead
+              ? 'Не держит'
+              : laptop.batteryRuntimeMin
+                ? formatBatteryRuntime(laptop.batteryRuntimeMin)
+                : `−${laptop.batteryWearPct}%`}
           </div>
           <div className="text-xs text-[#64748B] mt-0.5 font-mono tabular-nums">
-            {laptop.batteryCycles ? `${laptop.batteryCycles} циклов` : 'Циклы не сняты'}
+            {[
+              `износ ${laptop.batteryWearPct}%`,
+              laptop.batteryChargePct !== undefined ? `заряд ${laptop.batteryChargePct}%` : '',
+              laptop.batteryCycles ? `${laptop.batteryCycles} цик.` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </div>
         </div>
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5">

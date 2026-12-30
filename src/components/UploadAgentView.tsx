@@ -23,6 +23,7 @@ import {
 } from '../types';
 import {
   decodeFileBuffer,
+  formatBatteryRuntime,
   getNextLaptopCode,
   parseDiagnosticText,
   type ParsedReportResult,
@@ -644,6 +645,9 @@ export function UploadAgentView({
                 <div className="text-[#64748B]">
                   {parsedPreview.model} · ОЗУ {parsedPreview.ramGb} ГБ · SSD свободно{' '}
                   {parsedPreview.ssdFreeGb} ГБ · Износ АКБ {parsedPreview.batteryWearPct}%
+                  {parsedPreview.batteryChargePct !== undefined ? ` · Заряд ${parsedPreview.batteryChargePct}%` : ''}
+                  {parsedPreview.batteryRuntimeMin ? ` · Держит ${formatBatteryRuntime(parsedPreview.batteryRuntimeMin)}` : ''}
+                  {parsedPreview.batteryDead ? ' · АКБ НЕ ДЕРЖИТ' : ''}
                 </div>
                 {!reportText && batteryHtml && (
                   <div className="text-[#D97706]">
