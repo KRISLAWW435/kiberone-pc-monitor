@@ -101,12 +101,15 @@ import {
   migrateLocalStateToFirestore,
   subscribeToSchoolCollections,
   updateCommandStatusDoc,
+  updateLaptopHeartbeatDoc,
   upsertActivityLogDoc,
   upsertLaptopDoc,
   upsertLocationDoc,
   upsertSettingsDoc,
+  type CloudKnownIds,
 } from './lib/firestoreSync';
 import { AccountHeaderMenu, CloudMigrationModal } from './components/CloudSyncControls';
+import { NotificationsBell } from './components/NotificationsBell';
 import { AddLaptopModal } from './components/AddLaptopModal';
 
 type NavSection = 'laptops' | 'monitoring' | 'launcher' | 'locations' | 'agent' | 'activity' | 'trash';
@@ -400,6 +403,7 @@ function DashboardApp() {
   const [syncingScreens, setSyncingScreens] = useState(false);
   const [autoRefreshScreens, setAutoRefreshScreens] = useState(true);
   const [lastScreenPollAtIso, setLastScreenPollAtIso] = useState('');
+  const lastHeartbeatPushRef = useRef<Record<string, { atMs: number; sig: string }>>({});
 
   // Activity filter & refresh state
   const [activityLaptopFilter, setActivityLaptopFilter] = useState<string>('all');
@@ -422,6 +426,14 @@ function DashboardApp() {
   const [cloudStatus, setCloudStatus] = useState<'offline' | 'connecting' | 'synced' | 'error'>('offline');
   const [migrateModalOpen, setMigrateModalOpen] = useState(false);
   const [migratingCloud, setMigratingCloud] = useState(false);
+  const [cloudKnownIds, setCloudKnownIds] = useState<CloudKnownIds>(() => ({
+    hydrated: false,
+    locations: new Set(),
+    laptops: new Set(),
+    commands: new Set(),
+    activityLogs: new Set(),
+    hasSettings: false,
+  }));
   const cloudHydratedRef = useRef({
     locations: false,
     laptops: false,
@@ -439,7 +451,7 @@ function DashboardApp() {
   }, []);
 
   const reportCloudError = useCallback(
-    (err: unknown, fallback = 'Не удалось сохранить изменения в облако Firestore.') => {
+    (err: unknown, fallback = 'Не удалось сохранить изменения в аккаунт.') => {
       let msg = fallback;
       if (err instanceof Error) {
         try {
@@ -462,6 +474,14 @@ function DashboardApp() {
       setAuthReady(true);
       if (!user) {
         setCloudStatus('offline');
+        setCloudKnownIds({
+          hydrated: false,
+          locations: new Set(),
+          laptops: new Set(),
+          commands: new Set(),
+          activityLogs: new Set(),
+          hasSettings: false,
+        });
         cloudHydratedRef.current = {
           locations: false,
           laptops: false,
@@ -577,6 +597,11 @@ function DashboardApp() {
 
     const unsubscribe = subscribeToSchoolCollections(activeUid, activeEmail, {
       onLocations: (cloudLocs) => {
+        setCloudKnownIds((prev) => ({
+          ...prev,
+          hydrated: true,
+          locations: new Set(cloudLocs.map((l) => l.id)),
+        }));
         if (cloudLocs.length > 0 || cloudHydratedRef.current.locations) {
           cloudHydratedRef.current.locations = true;
           if (cloudLocs.length === 2) {
@@ -592,6 +617,11 @@ function DashboardApp() {
         setCloudStatus('synced');
       },
       onLaptops: (cloudLaps) => {
+        setCloudKnownIds((prev) => ({
+          ...prev,
+          hydrated: true,
+          laptops: new Set(cloudLaps.map((l) => l.id)),
+        }));
         if (cloudLaps.length > 0 || cloudHydratedRef.current.laptops) {
           cloudHydratedRef.current.laptops = true;
           setLaptops((prev) => {
@@ -611,18 +641,33 @@ function DashboardApp() {
         setCloudStatus('synced');
       },
       onCommands: (cloudCmds) => {
+        setCloudKnownIds((prev) => ({
+          ...prev,
+          hydrated: true,
+          commands: new Set(cloudCmds.map((c) => c.id)),
+        }));
         if (cloudCmds.length > 0 || cloudHydratedRef.current.commands) {
           cloudHydratedRef.current.commands = true;
           setCommands(cloudCmds);
         }
       },
       onActivityLogs: (cloudLogs) => {
+        setCloudKnownIds((prev) => ({
+          ...prev,
+          hydrated: true,
+          activityLogs: new Set(cloudLogs.map((a) => a.id)),
+        }));
         if (cloudLogs.length > 0 || cloudHydratedRef.current.activityLogs) {
           cloudHydratedRef.current.activityLogs = true;
           setActivityLogs(cloudLogs);
         }
       },
       onSettings: (cloudSettings) => {
+        setCloudKnownIds((prev) => ({
+          ...prev,
+          hydrated: true,
+          hasSettings: Boolean(cloudSettings),
+        }));
         if (cloudSettings) {
           cloudHydratedRef.current.settings = true;
           setSettings((prev) => ({
@@ -666,8 +711,8 @@ function DashboardApp() {
   }, [authReady, activeUid, activeEmail, selectedLaptopId]);
 
   const localMigrationSummary = useMemo(
-    () => countLocalMigratableData(currentPersistedState),
-    [currentPersistedState],
+    () => countLocalMigratableData(currentPersistedState, authUser ? cloudKnownIds : undefined),
+    [currentPersistedState, authUser, cloudKnownIds],
   );
 
   const handleMigrateToCloud = useCallback(
@@ -681,13 +726,17 @@ function DashboardApp() {
           overwriteExisting,
         );
         setMigrateModalOpen(false);
-        const parts = [`добавлено: ${res.created}`];
+        const parts: string[] = [];
+        if (res.created > 0) parts.push(`добавлено: ${res.created}`);
         if (res.updated > 0) parts.push(`обновлено: ${res.updated}`);
-        if (res.skipped > 0) parts.push(`пропущено (уже в облаке): ${res.skipped}`);
-        if (res.orphansSkipped > 0) parts.push(`без привязки к ноутбуку: ${res.orphansSkipped}`);
-        notify(`Перенос завершён (${parts.join(', ')})`, 'success');
+        if (res.skipped > 0) parts.push(`уже в аккаунте: ${res.skipped}`);
+        if (res.orphansSkipped > 0) parts.push(`пропущено старых записей без карточки ноутбука: ${res.orphansSkipped}`);
+        notify(
+          parts.length > 0 ? `Перенос завершён — ${parts.join(', ')}` : 'Все данные уже сохранены в аккаунте',
+          'success',
+        );
       } catch (err) {
-        reportCloudError(err, 'Не удалось перенести локальные данные в Firestore.');
+        reportCloudError(err, 'Не удалось перенести данные из браузера в аккаунт.');
       } finally {
         setMigratingCloud(false);
       }
@@ -1053,18 +1102,45 @@ function DashboardApp() {
         });
         setLastScreenPollAtIso(new Date().toISOString());
 
-        // Update online heartbeat timestamps from screens/*.json so main grid stays fresh
+        // Update online heartbeat timestamps & active window from screens/*.json (and push throttled text-only heartbeat to cloud)
         let heartbeatChanged = false;
+        const nowPushMs = Date.now();
+        const canPushCloud = Boolean(auth.currentUser?.uid && auth.currentUser.emailVerified);
         const withHeartbeats = workingLaptops.map((lap) => {
           if (lap.deletedAtIso || !lap.hostname) return lap;
           const frame = screenFrames[lap.hostname.toUpperCase()];
           if (!frame?.capturedAtIso) return lap;
-          if (lap.lastSeenAtIso && frame.capturedAtIso <= lap.lastSeenAtIso) return lap;
+
+          const nextApp = frame.activeApp || lap.activeApp;
+          const nextTitle = frame.activeWindowTitle || lap.activeWindowTitle;
+          const isNewer = !lap.lastSeenAtIso || frame.capturedAtIso > lap.lastSeenAtIso;
+          const appChanged = nextApp !== lap.activeApp || nextTitle !== lap.activeWindowTitle;
+
+          if (canPushCloud) {
+            const sig = `${nextApp || ''}|${nextTitle || ''}`;
+            const prevPush = lastHeartbeatPushRef.current[lap.id];
+            const shouldPush =
+              !prevPush ||
+              (sig !== prevPush.sig && nowPushMs - prevPush.atMs >= 30_000) ||
+              nowPushMs - prevPush.atMs >= 90_000;
+            if (shouldPush) {
+              lastHeartbeatPushRef.current[lap.id] = { atMs: nowPushMs, sig };
+              updateLaptopHeartbeatDoc(lap.id, {
+                lastSeenAtIso: frame.capturedAtIso,
+                activeApp: nextApp || '',
+                activeWindowTitle: nextTitle || '',
+              }).catch(() => {});
+            }
+          }
+
+          if (!isNewer && !appChanged) return lap;
           heartbeatChanged = true;
           return {
             ...lap,
             agentConnected: true,
-            lastSeenAtIso: frame.capturedAtIso,
+            lastSeenAtIso: isNewer ? frame.capturedAtIso : lap.lastSeenAtIso,
+            activeApp: nextApp,
+            activeWindowTitle: nextTitle,
           };
         });
         if (heartbeatChanged) {
@@ -2134,6 +2210,17 @@ function DashboardApp() {
             </h1>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <NotificationsBell
+              laptops={activeLaptops}
+              screens={liveScreens}
+              settings={settings}
+              onOpenLaptop={(id) => openLaptopPage(id)}
+              onOpenMonitoring={() => {
+                closeLaptopPage();
+                setSection('monitoring');
+              }}
+              onNotify={notify}
+            />
             <AccountHeaderMenu
               authReady={authReady}
               user={authUser}

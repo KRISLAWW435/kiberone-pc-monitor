@@ -137,6 +137,21 @@ export function MonitoringView({
     return screens[lap.code.toUpperCase()];
   };
 
+  const getEffectiveFrame = (lap: LaptopRecord): LiveScreenFrame | undefined => {
+    const local = getFrameForLaptop(lap);
+    if (local) return local;
+    if (lap.activeApp || lap.activeWindowTitle || (lap.agentConnected && lap.lastSeenAtIso)) {
+      return {
+        hostname: lap.hostname || lap.code,
+        capturedAtIso: lap.lastSeenAtIso || '',
+        imageUrl: '',
+        activeApp: lap.activeApp || '',
+        activeWindowTitle: lap.activeWindowTitle || '',
+      };
+    }
+    return undefined;
+  };
+
   // Include laptops plus any unmatched hostnames found in screens/
   const items = useMemo(() => {
     const matchedHosts = new Set<string>();
@@ -144,8 +159,9 @@ export function MonitoringView({
 
     for (const lap of laptops) {
       if (locFilter !== 'all' && lap.locationKey !== locFilter) continue;
-      const frame = getFrameForLaptop(lap);
-      if (frame) matchedHosts.add(frame.hostname.toUpperCase());
+      const localFrame = getFrameForLaptop(lap);
+      if (localFrame) matchedHosts.add(localFrame.hostname.toUpperCase());
+      const frame = getEffectiveFrame(lap);
       if (onlyWithScreens && !frame) continue;
       list.push({ laptop: lap, frame });
     }
@@ -224,6 +240,20 @@ export function MonitoringView({
     [items, nowMs],
   );
 
+  const locationOnlineCounts = useMemo(() => {
+    let pobeda = 0;
+    let mongora = 0;
+    for (const lap of laptops) {
+      const local = getFrameForLaptop(lap);
+      const ts = local?.capturedAtIso || lap.lastSeenAtIso || '';
+      if (ts && formatFreshness(ts, nowMs).tone === 'live') {
+        if (lap.locationKey === 'mongora') mongora += 1;
+        else pobeda += 1;
+      }
+    }
+    return { pobeda, mongora };
+  }, [laptops, screens, nowMs]);
+
   const expandedIndex = useMemo(
     () => items.findIndex((i) => i.laptop.id === expandedLaptopId),
     [items, expandedLaptopId],
@@ -270,7 +300,7 @@ export function MonitoringView({
               Стена экранов (мониторинг)
             </h2>
             <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
-              Показывает свежие снимки экранов из папки Google Диска · Сейчас активно: {liveCount} из {items.length}
+              Сейчас в сети: {liveCount} из {items.length} · Победа: {locationOnlineCounts.pobeda} в сети · Монгора: {locationOnlineCounts.mongora} в сети
               {lastScreenPollAtIso ? ` · Проверено ${new Date(lastScreenPollAtIso).toLocaleTimeString('ru-RU')}` : ''}
             </p>
           </div>
@@ -366,7 +396,7 @@ export function MonitoringView({
         <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-blue-900">
             {!connectedFolderName
-              ? 'Чтобы видеть снимки экранов в реальном времени, подключите вашу общую папку Google Диска (KIBERone_Sync).'
+              ? 'Живые онлайн-статусы и активные программы видны прямо здесь (в том числе с телефона) после входа в аккаунт. Чтобы видеть также превью-снимки экранов, подключите папку Google Диска (KIBERone_Sync) в Chrome или Edge на компьютере.'
               : `Папка «${connectedFolderName}» запомнена. Нажмите кнопку справа один раз после обновления страницы, чтобы включить автообновление экранов.`}
           </div>
           <button
@@ -473,7 +503,7 @@ export function MonitoringView({
                       <div className="text-xs font-medium text-slate-300">Данные ещё не поступили</div>
                       <div className="text-[11px] text-slate-400 max-w-[230px] leading-snug">
                         {laptop.hostname
-                          ? 'Обновите агент на этом ноутбуке (раз в 1 мин) и дождитесь синхронизации'
+                          ? 'Обновите агент на этом ноутбуке (30 сек на уроке / 1 мин в простое) и дождитесь синхронизации'
                           : 'Имя ПК ещё не привязано к карточке'}
                       </div>
                     </div>
@@ -536,7 +566,7 @@ export function MonitoringView({
       {connectedFolderName && !folderPermissionNeeded && Object.keys(screens).length === 0 && items.length > 0 && (
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 text-xs text-[#475569] flex flex-wrap items-center justify-between gap-3">
           <span>
-            Чтобы в этих окнах появились живые снимки, скачайте обновлённого агента в разделе <strong>«Агент и отчёты»</strong> и один раз запустите его на школьном ноутбуке — после этого экран начнёт обновляться каждую минуту.
+            Чтобы в этих окнах появились живые снимки, скачайте обновлённого агента в разделе <strong>«Агент и отчёты»</strong> и один раз запустите его на школьном ноутбуке — во время урока статус и кадр будут обновляться каждые 30 секунд.
           </span>
           <button
             type="button"

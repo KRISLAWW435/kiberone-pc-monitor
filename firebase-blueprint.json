@@ -63,6 +63,8 @@
         "manualCheck": { "type": "object" },
         "rawReportSnippet": { "type": "string", "maxLength": 12000 },
         "agentConnected": { "type": "boolean" },
+        "activeApp": { "type": "string", "maxLength": 80 },
+        "activeWindowTitle": { "type": "string", "maxLength": 160 },
         "lastSeenAtIso": { "type": "string", "maxLength": 40 },
         "lastReportAtIso": { "type": "string", "maxLength": 40 },
         "deletedAtIso": { "type": "string", "maxLength": 40 },

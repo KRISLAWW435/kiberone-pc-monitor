@@ -88,6 +88,8 @@ export interface LaptopRecord {
   rawReportSnippet: string;
   launcherConfig?: LauncherConfig;
   agentConnected: boolean;
+  activeApp?: string;
+  activeWindowTitle?: string;
   lastSeenAtIso: string;
   lastReportAtIso: string;
   deletedAtIso?: string;

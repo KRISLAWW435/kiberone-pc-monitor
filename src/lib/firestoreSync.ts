@@ -207,6 +207,12 @@ function buildLaptopPayload(lap: LaptopRecord, ownerId: string) {
   if (typeof lap.batteryDead === 'boolean') {
     payload.batteryDead = lap.batteryDead;
   }
+  if (lap.activeApp) {
+    payload.activeApp = truncStr(lap.activeApp, 80);
+  }
+  if (lap.activeWindowTitle) {
+    payload.activeWindowTitle = truncStr(lap.activeWindowTitle, 160);
+  }
   if (lap.deletedAtIso) {
     payload.deletedAtIso = truncStr(lap.deletedAtIso, 40);
   }
@@ -417,6 +423,8 @@ export function subscribeToSchoolCollections(
             manualCheck: sanitizeManualCheck(data.manualCheck),
             rawReportSnippet: String(data.rawReportSnippet || ''),
             agentConnected: Boolean(data.agentConnected),
+            activeApp: data.activeApp ? String(data.activeApp) : undefined,
+            activeWindowTitle: data.activeWindowTitle ? String(data.activeWindowTitle) : undefined,
             lastSeenAtIso: String(data.lastSeenAtIso || ''),
             lastReportAtIso: String(data.lastReportAtIso || ''),
             deletedAtIso: data.deletedAtIso ? String(data.deletedAtIso) : undefined,
@@ -561,15 +569,21 @@ export async function fetchLaptopReports(
   }
 }
 
-export async function upsertLocationDoc(loc: SchoolLocation, uid: string): Promise<void> {
+export async function upsertLocationDoc(
+  loc: SchoolLocation,
+  uid: string,
+  knownExists?: boolean,
+): Promise<void> {
   const id = sanitizeFirestoreId(loc.id, 'loc');
   const path = `locations/${id}`;
   const ref = doc(db, 'locations', id);
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = snap.data();
-      const payload = buildLocationPayload(loc, String(data.ownerId || uid));
+    const snap = knownExists === undefined ? await getDoc(ref) : null;
+    const exists = knownExists !== undefined ? knownExists : Boolean(snap?.exists());
+    if (exists) {
+      const ownerId =
+        knownExists !== undefined ? String(loc.ownerId || uid) : String(snap?.data()?.ownerId || uid);
+      const payload = buildLocationPayload(loc, ownerId);
       await updateDoc(ref, {
         name: payload.name,
         address: payload.address,
@@ -590,14 +604,20 @@ export async function upsertLocationDoc(loc: SchoolLocation, uid: string): Promi
   }
 }
 
-export async function upsertLaptopDoc(lap: LaptopRecord, uid: string): Promise<void> {
+export async function upsertLaptopDoc(
+  lap: LaptopRecord,
+  uid: string,
+  knownExists?: boolean,
+): Promise<void> {
   const id = sanitizeFirestoreId(lap.id, 'lap');
   const path = `laptops/${id}`;
   const ref = doc(db, 'laptops', id);
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const existingOwner = String(snap.data().ownerId || uid);
+    const snap = knownExists === undefined ? await getDoc(ref) : null;
+    const exists = knownExists !== undefined ? knownExists : Boolean(snap?.exists());
+    if (exists) {
+      const existingOwner =
+        knownExists !== undefined ? String(lap.ownerId || uid) : String(snap?.data()?.ownerId || uid);
       const payload = buildLaptopPayload(lap, existingOwner);
       await updateDoc(ref, {
         ...payload,
@@ -623,6 +643,25 @@ export async function deleteLaptopDoc(laptopId: string): Promise<void> {
     await deleteDoc(doc(db, 'laptops', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateLaptopHeartbeatDoc(
+  laptopId: string,
+  data: { lastSeenAtIso: string; activeApp?: string; activeWindowTitle?: string },
+): Promise<void> {
+  const id = sanitizeFirestoreId(laptopId, 'lap');
+  const path = `laptops/${id}`;
+  try {
+    await updateDoc(doc(db, 'laptops', id), {
+      agentConnected: true,
+      lastSeenAtIso: truncStr(data.lastSeenAtIso, 40),
+      activeApp: truncStr(data.activeApp || '', 80),
+      activeWindowTitle: truncStr(data.activeWindowTitle || '', 160),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -684,14 +723,20 @@ export async function updateCommandStatusDoc(
   }
 }
 
-export async function upsertActivityLogDoc(log: ActivityLogRecord, uid: string): Promise<void> {
+export async function upsertActivityLogDoc(
+  log: ActivityLogRecord,
+  uid: string,
+  knownExists?: boolean,
+): Promise<void> {
   const id = sanitizeFirestoreId(log.id, 'act');
   const path = `activity_logs/${id}`;
   const ref = doc(db, 'activity_logs', id);
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const existingOwner = String(snap.data().ownerId || uid);
+    const snap = knownExists === undefined ? await getDoc(ref) : null;
+    const exists = knownExists !== undefined ? knownExists : Boolean(snap?.exists());
+    if (exists) {
+      const existingOwner =
+        knownExists !== undefined ? String(log.ownerId || uid) : String(snap?.data()?.ownerId || uid);
       const payload = buildActivityPayload(log, existingOwner);
       await updateDoc(ref, {
         laptopCode: payload.laptopCode,
@@ -717,14 +762,20 @@ export async function upsertActivityLogDoc(log: ActivityLogRecord, uid: string):
   }
 }
 
-export async function upsertSettingsDoc(settings: SchoolSettings, uid: string): Promise<void> {
+export async function upsertSettingsDoc(
+  settings: SchoolSettings,
+  uid: string,
+  knownExists?: boolean,
+): Promise<void> {
   const id = sanitizeFirestoreId(settings.id || `settings_${uid}`, 'settings');
   const path = `school_settings/${id}`;
   const ref = doc(db, 'school_settings', id);
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const existingOwner = String(snap.data().ownerId || uid);
+    const snap = knownExists === undefined ? await getDoc(ref) : null;
+    const exists = knownExists !== undefined ? knownExists : Boolean(snap?.exists());
+    if (exists) {
+      const existingOwner =
+        knownExists !== undefined ? String(settings.ownerId || uid) : String(snap?.data()?.ownerId || uid);
       const payload = buildSettingsPayload(settings, existingOwner);
       await updateDoc(ref, {
         agentToken: payload.agentToken,
@@ -749,6 +800,15 @@ export async function upsertSettingsDoc(settings: SchoolSettings, uid: string): 
   }
 }
 
+export interface CloudKnownIds {
+  hydrated: boolean;
+  locations: Set<string>;
+  laptops: Set<string>;
+  commands: Set<string>;
+  activityLogs: Set<string>;
+  hasSettings: boolean;
+}
+
 export interface LocalDataSummary {
   locations: number;
   laptops: number;
@@ -759,24 +819,84 @@ export interface LocalDataSummary {
   total: number;
 }
 
-export function countLocalMigratableData(state: PersistedState): LocalDataSummary {
-  const reports = Object.values(state.snapshots || {}).reduce(
-    (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
-    0,
-  );
-  const laptops = state.laptops.length;
-  const commands = state.commands.length;
-  const activityLogs = state.activityLogs.length;
-  const locations = state.locations.length;
-  const hasSettings = Boolean(state.settings?.agentToken);
+function buildLaptopLookup(laptops: LaptopRecord[]) {
+  const byId = new Set<string>();
+  const byHost = new Map<string, string>();
+  const byCode = new Map<string, string>();
+  for (const lap of laptops) {
+    const id = sanitizeFirestoreId(lap.id, 'lap');
+    byId.add(id);
+    if (lap.hostname) byHost.set(lap.hostname.trim().toUpperCase(), id);
+    if (lap.code) byCode.set(lap.code.trim().toUpperCase(), id);
+  }
+  return { byId, byHost, byCode };
+}
+
+function resolveLinkedLaptopId(
+  item: { laptopId: string; hostname?: string; laptopCode?: string },
+  knownIds: Set<string>,
+  byHost: Map<string, string>,
+  byCode: Map<string, string>,
+): string | null {
+  const rawId = sanitizeFirestoreId(item.laptopId, 'lap');
+  if (knownIds.has(rawId)) return rawId;
+  const host = (item.hostname || '').trim().toUpperCase();
+  if (host && byHost.has(host)) return byHost.get(host) || null;
+  const code = (item.laptopCode || '').trim().toUpperCase();
+  if (code && byCode.has(code)) return byCode.get(code) || null;
+  return null;
+}
+
+export function countLocalMigratableData(
+  state: PersistedState,
+  cloudKnown?: CloudKnownIds,
+): LocalDataSummary {
+  const lookup = buildLaptopLookup(state.laptops);
+  const allLaptopIds = new Set<string>(lookup.byId);
+  if (cloudKnown) {
+    cloudKnown.laptops.forEach((id) => allLaptopIds.add(id));
+  }
+
+  const unmigratedLocations = state.locations.filter(
+    (loc) => !cloudKnown?.locations.has(sanitizeFirestoreId(loc.id, 'loc')),
+  ).length;
+  const unmigratedLaptops = state.laptops.filter(
+    (lap) => !cloudKnown?.laptops.has(sanitizeFirestoreId(lap.id, 'lap')),
+  ).length;
+  const unmigratedCommands = state.commands.filter((cmd) => {
+    const id = sanitizeFirestoreId(cmd.id, 'cmd');
+    if (cloudKnown?.commands.has(id)) return false;
+    return Boolean(resolveLinkedLaptopId(cmd, allLaptopIds, lookup.byHost, lookup.byCode));
+  }).length;
+  const unmigratedLogs = state.activityLogs.filter((log) => {
+    const id = sanitizeFirestoreId(log.id, 'act');
+    if (cloudKnown?.activityLogs.has(id)) return false;
+    return Boolean(resolveLinkedLaptopId(log, allLaptopIds, lookup.byHost, lookup.byCode));
+  }).length;
+  // Reports only count if there are unmigrated laptops or cloud isn't hydrated yet
+  const reports =
+    cloudKnown?.hydrated && unmigratedLaptops === 0
+      ? 0
+      : Object.entries(state.snapshots || {}).reduce((sum, [lapId, list]) => {
+          const safeLapId = sanitizeFirestoreId(lapId, 'lap');
+          if (!allLaptopIds.has(safeLapId) || !Array.isArray(list)) return sum;
+          return sum + list.length;
+        }, 0);
+  const hasSettings = Boolean(state.settings?.agentToken) && !cloudKnown?.hasSettings;
+
+  // Hide the migration button once cloud is hydrated and nothing new/linkable remains
+  const total = cloudKnown?.hydrated
+    ? unmigratedLocations + unmigratedLaptops + unmigratedCommands + unmigratedLogs + (hasSettings ? 1 : 0)
+    : unmigratedLaptops + reports + unmigratedCommands + unmigratedLogs;
+
   return {
-    locations,
-    laptops,
+    locations: unmigratedLocations,
+    laptops: unmigratedLaptops,
     reports,
-    commands,
-    activityLogs,
+    commands: unmigratedCommands,
+    activityLogs: unmigratedLogs,
     hasSettings,
-    total: laptops + reports + commands + activityLogs,
+    total,
   };
 }
 
@@ -817,12 +937,13 @@ export async function migrateLocalStateToFirestore(
   // 1. Locations
   for (const loc of localState.locations.slice(0, 10)) {
     const id = sanitizeFirestoreId(loc.id, 'loc');
-    if (existingLocs.has(id) && !overwriteExisting) {
+    const exists = existingLocs.has(id);
+    if (exists && !overwriteExisting) {
       result.skipped++;
       continue;
     }
-    await upsertLocationDoc({ ...loc, id }, uid);
-    if (existingLocs.has(id)) result.updated++;
+    await upsertLocationDoc({ ...loc, id }, uid, exists);
+    if (exists) result.updated++;
     else result.created++;
   }
 
@@ -832,26 +953,29 @@ export async function migrateLocalStateToFirestore(
       localState.settings.id && localState.settings.id !== 'settings_local'
         ? sanitizeFirestoreId(localState.settings.id, 'settings')
         : sanitizeFirestoreId(`settings_${uid}`, 'settings');
-    if (existingSettings.has(targetSettingsId) && !overwriteExisting) {
+    const exists = existingSettings.has(targetSettingsId);
+    if (exists && !overwriteExisting) {
       result.skipped++;
     } else {
-      await upsertSettingsDoc({ ...localState.settings, id: targetSettingsId }, uid);
-      if (existingSettings.has(targetSettingsId)) result.updated++;
+      await upsertSettingsDoc({ ...localState.settings, id: targetSettingsId }, uid, exists);
+      if (exists) result.updated++;
       else result.created++;
     }
   }
 
   // 3. Laptops (preserve customPhotos/launcherConfig locally; sync structured fields)
+  const lookup = buildLaptopLookup(localState.laptops);
   const knownLaptopIds = new Set<string>(existingLaptops);
   for (const lap of localState.laptops.slice(0, 150)) {
     const id = sanitizeFirestoreId(lap.id, 'lap');
+    const exists = existingLaptops.has(id);
     knownLaptopIds.add(id);
-    if (existingLaptops.has(id) && !overwriteExisting) {
+    if (exists && !overwriteExisting) {
       result.skipped++;
       continue;
     }
-    await upsertLaptopDoc({ ...lap, id }, uid);
-    if (existingLaptops.has(id)) result.updated++;
+    await upsertLaptopDoc({ ...lap, id }, uid, exists);
+    if (exists) result.updated++;
     else result.created++;
   }
 
@@ -885,11 +1009,11 @@ export async function migrateLocalStateToFirestore(
     }
   }
 
-  // 5. Agent commands (only those referencing an existing laptopId)
+  // 5. Agent commands (link by id, hostname, or code; skip orphans)
   for (const cmd of localState.commands.slice(0, 80)) {
     const id = sanitizeFirestoreId(cmd.id, 'cmd');
-    const safeLapId = sanitizeFirestoreId(cmd.laptopId, 'lap');
-    if (!knownLaptopIds.has(safeLapId)) {
+    const safeLapId = resolveLinkedLaptopId(cmd, knownLaptopIds, lookup.byHost, lookup.byCode);
+    if (!safeLapId) {
       result.orphansSkipped++;
       continue;
     }
@@ -906,20 +1030,21 @@ export async function migrateLocalStateToFirestore(
     result.created++;
   }
 
-  // 6. Activity logs (only those referencing an existing laptopId)
+  // 6. Activity logs (link by id, hostname, or code; skip orphans)
   for (const log of localState.activityLogs.slice(0, 200)) {
     const id = sanitizeFirestoreId(log.id, 'act');
-    const safeLapId = sanitizeFirestoreId(log.laptopId, 'lap');
-    if (!knownLaptopIds.has(safeLapId)) {
+    const safeLapId = resolveLinkedLaptopId(log, knownLaptopIds, lookup.byHost, lookup.byCode);
+    if (!safeLapId) {
       result.orphansSkipped++;
       continue;
     }
-    if (existingActivity.has(id) && !overwriteExisting) {
+    const exists = existingActivity.has(id);
+    if (exists && !overwriteExisting) {
       result.skipped++;
       continue;
     }
-    await upsertActivityLogDoc({ ...log, id, laptopId: safeLapId }, uid);
-    if (existingActivity.has(id)) result.updated++;
+    await upsertActivityLogDoc({ ...log, id, laptopId: safeLapId }, uid, exists);
+    if (exists) result.updated++;
     else result.created++;
   }
 

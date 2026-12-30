@@ -64,7 +64,8 @@ service cloud.firestore {
           'defenderStatus', 'unsecuredAccount', 'smartWarning', 'criticalErrorsCount',
           'flags', 'actionsForCoord', 'actionsForMaster', 'installedGames', 'startupItems',
           'compatibility', 'manualCheck', 'rawReportSnippet',
-          'agentConnected', 'lastSeenAtIso', 'lastReportAtIso', 'deletedAtIso',
+          'agentConnected', 'activeApp', 'activeWindowTitle',
+          'lastSeenAtIso', 'lastReportAtIso', 'deletedAtIso',
           'createdAt', 'updatedAt'
         ])
         && isValidId(d.ownerId)
@@ -109,6 +110,8 @@ service cloud.firestore {
         && (!('manualCheck' in d) || (d.manualCheck is map && d.manualCheck.size() <= 12))
         && (!('rawReportSnippet' in d) || isShortString(d.rawReportSnippet, 12000))
         && (!('agentConnected' in d) || d.agentConnected is bool)
+        && (!('activeApp' in d) || isShortString(d.activeApp, 80))
+        && (!('activeWindowTitle' in d) || isShortString(d.activeWindowTitle, 160))
         && (!('lastSeenAtIso' in d) || isShortString(d.lastSeenAtIso, 40))
         && (!('lastReportAtIso' in d) || isShortString(d.lastReportAtIso, 40))
         && (!('deletedAtIso' in d) || isShortString(d.deletedAtIso, 40))
@@ -197,7 +200,7 @@ service cloud.firestore {
     }
 
     match /locations/{locationId} {
-      allow get: if isSignedIn() && isValidId(locationId) && isOwnerOrAdmin(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(locationId) && (resource == null || isOwnerOrAdmin(existing().ownerId));
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
       allow create: if isSignedIn()
         && isValidId(locationId)
@@ -220,7 +223,7 @@ service cloud.firestore {
     }
 
     match /laptops/{laptopId} {
-      allow get: if isSignedIn() && isValidId(laptopId) && isOwnerOrAdmin(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(laptopId) && (resource == null || isOwnerOrAdmin(existing().ownerId));
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
       allow create: if isSignedIn()
         && isValidId(laptopId)
@@ -247,7 +250,8 @@ service cloud.firestore {
             'defenderStatus', 'unsecuredAccount', 'smartWarning', 'criticalErrorsCount',
             'flags', 'actionsForCoord', 'actionsForMaster', 'installedGames', 'startupItems',
             'compatibility', 'manualCheck', 'rawReportSnippet',
-            'agentConnected', 'lastSeenAtIso', 'lastReportAtIso', 'deletedAtIso', 'updatedAt'
+            'agentConnected', 'activeApp', 'activeWindowTitle',
+            'lastSeenAtIso', 'lastReportAtIso', 'deletedAtIso', 'updatedAt'
           ])
         );
       allow delete: if isSignedIn() && isValidId(laptopId) && isOwnerOrAdmin(existing().ownerId);
@@ -277,7 +281,7 @@ service cloud.firestore {
     }
 
     match /agent_commands/{commandId} {
-      allow get: if isSignedIn() && isValidId(commandId) && isOwnerOrAdmin(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(commandId) && (resource == null || isOwnerOrAdmin(existing().ownerId));
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
       allow create: if isSignedIn()
         && isValidId(commandId)
@@ -308,7 +312,7 @@ service cloud.firestore {
     }
 
     match /activity_logs/{logId} {
-      allow get: if isSignedIn() && isValidId(logId) && isOwnerOrAdmin(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(logId) && (resource == null || isOwnerOrAdmin(existing().ownerId));
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
       allow create: if isSignedIn()
         && isValidId(logId)
@@ -333,7 +337,7 @@ service cloud.firestore {
     }
 
     match /school_settings/{settingsId} {
-      allow get: if isSignedIn() && isValidId(settingsId) && isOwnerOrAdmin(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(settingsId) && (resource == null || isOwnerOrAdmin(existing().ownerId));
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
       allow create: if isSignedIn()
         && isValidId(settingsId)
