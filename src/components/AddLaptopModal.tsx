@@ -30,7 +30,6 @@ interface AddLaptopModalProps {
     chassisType: ChassisType;
     customPhotos: string[];
     identifyingMarks: string;
-    rustdeskId: string;
   }) => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
@@ -56,7 +55,6 @@ export function AddLaptopModal({
   const [chassisType, setChassisType] = useState<ChassisType>('dark_office');
   const [customPhotos, setCustomPhotos] = useState<string[]>([]);
   const [identifyingMarks, setIdentifyingMarks] = useState('');
-  const [rustdeskId, setRustdeskId] = useState('');
   const [saving, setSaving] = useState(false);
 
   const handlePhotoUpload = async (files: FileList | null) => {
@@ -103,7 +101,6 @@ export function AddLaptopModal({
         chassisType,
         customPhotos,
         identifyingMarks: identifyingMarks.trim(),
-        rustdeskId: rustdeskId.trim(),
       });
       onClose();
     } finally {
@@ -311,26 +308,15 @@ export function AddLaptopModal({
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="text-xs text-[#64748B] space-y-1">
-              <span>Особые приметы (чтобы найти в классе)</span>
-              <input
-                value={identifyingMarks}
-                onChange={(e) => setIdentifyingMarks(e.target.value)}
-                placeholder="Белая наклейка на крышке"
-                className="w-full px-3 py-2 text-sm text-[#111827] border border-[#E5E7EB] rounded-lg"
-              />
-            </label>
-            <label className="text-xs text-[#64748B] space-y-1">
-              <span>RustDesk ID (необязательно)</span>
-              <input
-                value={rustdeskId}
-                onChange={(e) => setRustdeskId(e.target.value)}
-                placeholder="418203914"
-                className="w-full px-3 py-2 text-sm font-mono text-[#111827] border border-[#E5E7EB] rounded-lg"
-              />
-            </label>
-          </div>
+          <label className="block text-xs text-[#64748B] space-y-1">
+            <span>Особые приметы (чтобы найти в классе)</span>
+            <input
+              value={identifyingMarks}
+              onChange={(e) => setIdentifyingMarks(e.target.value)}
+              placeholder="Белая наклейка на крышке"
+              className="w-full px-3 py-2 text-sm text-[#111827] border border-[#E5E7EB] rounded-lg"
+            />
+          </label>
 
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E5E7EB]">
             <button

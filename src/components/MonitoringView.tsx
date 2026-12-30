@@ -105,7 +105,6 @@ export function MonitoringView({
             locationKey: 'pobeda',
             usageStatus: 'active',
             hostname: frame.hostname,
-            rustdeskId: '',
             chassisType: 'dark_office',
             identifyingMarks: '',
             model: 'Новый ПК (ещё не принят в базу)',

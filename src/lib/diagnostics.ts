@@ -1,5 +1,6 @@
 import {
   type ChassisType,
+  type CommandType,
   DEFAULT_MANUAL_CHECK,
   type HealthStatus,
   type LaptopRecord,
@@ -373,38 +374,44 @@ export function evaluateHealthAndAdvice(
     actionsForCoord.push('Держать ноутбук подключённым к розетке на каждом уроке.');
   }
   if (data.criticalErrorsCount >= 10) {
-    redReasons.push(`частые критические сбои Windows (${data.criticalErrorsCount})`);
-    actionsForMaster.push('Проверить журнал событий Windows, драйверы и системные файлы (sfc/DISM).');
+    redReasons.splice(0, 0); // Windows Event Log errors move to yellow warning below
   }
 
-  // Yellow checks
+  // Yellow checks (recoverable or preventive, no repair shop required)
+  if (data.criticalErrorsCount >= 10) {
+    yellowReasons.push(`накопилось ${data.criticalErrorsCount} сбоев в журнале Windows`);
+    actionsForCoord.push('Проверить, не зависает ли ноутбук на уроках, и при желании нажать «Проверка файлов Windows».');
+    actionsForMaster.push('Посмотреть список ошибок Windows ниже и при частых зависаниях обновить драйверы.');
+  } else if (data.criticalErrorsCount > 0) {
+    yellowReasons.push(`мелкие фоновые ошибки Windows (${data.criticalErrorsCount})`);
+  }
   if (data.batteryWearPct >= batteryWarn && data.batteryWearPct < 55) {
-    yellowReasons.push(`износ АКБ ${data.batteryWearPct}%`);
-    actionsForCoord.push('Желательно ставить ближе к розетке.');
+    yellowReasons.push(`батарея изношена на ${data.batteryWearPct}%`);
+    actionsForCoord.push('Сажать ученика ближе к розетке, нести в сервис пока не нужно.');
   }
   if (!data.powerOnline && data.batteryWearPct >= 30) {
     yellowReasons.push('работает от изношенной батареи');
   }
   if (data.ssdFreeGb > 0 && data.ssdFreeGb < diskWarn) {
-    yellowReasons.push(`мало места на SSD (${data.ssdFreeGb} ГБ)`);
-    actionsForCoord.push('Запустите удалённую очистку TEMP и кэша или удалите старые загрузки.');
+    yellowReasons.push(`мало места на диске (${data.ssdFreeGb} ГБ)`);
+    actionsForCoord.push('Нажать «Очистить TEMP и кэш» прямо с сайта — освободит место без мастера.');
   }
   if (data.defenderStatus === 'Defender выключен') {
     yellowReasons.push('выключен антивирус Defender');
-    actionsForCoord.push('Включить защиту Windows Defender и запустить быструю проверку.');
+    actionsForCoord.push('Нажать «Проверка антивирусом» с сайта или включить защиту в Windows.');
   }
   if (data.unsecuredAccount) {
-    yellowReasons.push('учётная запись без пароля');
-    actionsForCoord.push('Установить простой школьный пароль на учётную запись Windows.');
+    yellowReasons.push('вход в Windows без пароля');
+    actionsForCoord.push('Поставить простой школьный пароль на учётную запись.');
   }
   if (data.installedGames.length > 0) {
-    yellowReasons.push(`лишние игры (${data.installedGames.length})`);
-    actionsForCoord.push('Удалить посторонние игры и торренты.');
+    yellowReasons.push(`найдены лишние игры (${data.installedGames.length})`);
+    actionsForCoord.push('Удалить посторонние игры, чтобы не забивали память.');
   }
   const bloatStartup = data.startupItems.filter((item) => BLOAT_STARTUP_PATTERNS.some((p) => p.test(item)));
   if (bloatStartup.length >= 2) {
-    yellowReasons.push(`перегружена автозагрузка (${bloatStartup.length})`);
-    actionsForCoord.push('Нажать «Ускорить автозагрузку» в разделе «Удалённые действия».');
+    yellowReasons.push(`лишние программы в автозагрузке (${bloatStartup.length})`);
+    actionsForCoord.push('Нажать «Ускорить автозагрузку» на вкладке «Удалённые действия».');
   }
   if (!mc.usbOk || !mc.portsOk) {
     yellowReasons.push('замечание по USB/портам');
@@ -412,10 +419,7 @@ export function evaluateHealthAndAdvice(
   }
   if (!mc.mouseOk || !mc.soundOk) {
     yellowReasons.push(!mc.mouseOk ? 'проблема с мышью' : 'нет звука');
-    actionsForCoord.push(!mc.mouseOk ? 'Заменить мышку.' : 'Проверить драйвер звука и наушники.');
-  }
-  if (data.criticalErrorsCount > 0 && data.criticalErrorsCount < 10) {
-    yellowReasons.push(`ошибки Windows (${data.criticalErrorsCount})`);
+    actionsForCoord.push(!mc.mouseOk ? 'Подключить другую мышку.' : 'Проверить наушники и громкость в системе.');
   }
 
   let autoHealthStatus: HealthStatus = 'green';
@@ -425,11 +429,11 @@ export function evaluateHealthAndAdvice(
   const powerTier = computePowerTier(data.ramGb, data.gpu, data.cpu);
   const compatibility = computeCompatibility(data.ramGb, data.gpu, data.cpu, data.ssdFreeGb);
 
-  let summaryShort = 'Ноутбук в полном порядке — можно спокойно проводить уроки.';
+  let summaryShort = 'Всё работает исправно — ноутбук полностью готов к урокам, ничего делать не нужно.';
   if (autoHealthStatus === 'red') {
-    summaryShort = `Нужен ремонт или замена: ${redReasons.slice(0, 2).join(', ')}.`;
+    summaryShort = `Нужен ремонт у мастера: ${redReasons.slice(0, 2).join(', ')}. Остальные узлы в порядке, но до починки лучше отложить в резерв/ремонт.`;
   } else if (autoHealthStatus === 'yellow') {
-    summaryShort = `Работать можно, но обратите внимание: ${yellowReasons.slice(0, 2).join(', ')}.`;
+    summaryShort = `Ноутбук рабочий, нести в ремонт не нужно. На что обратить внимание: ${yellowReasons.slice(0, 2).join(', ')} — это можно поправить самостоятельно.`;
   }
 
   const tierText = powerTier === 'strong' ? 'высокая (подходит Unity и Blender)' : powerTier === 'medium' ? 'средняя (Roblox, Figma, Python)' : 'базовая (Scratch, Python)';
@@ -440,14 +444,14 @@ export function evaluateHealthAndAdvice(
   }`;
 
   const upgrades: string[] = [];
-  if (data.ramGb > 0 && data.ramGb < 8) upgrades.push('Добавить ОЗУ до 16 ГБ — даст самый заметный прирост скорости.');
+  if (data.ramGb > 0 && data.ramGb < 8) upgrades.push('Добавить оперативную память до 16 ГБ — ноутбук станет работать заметно быстрее.');
   else if (data.ramGb >= 8 && data.ramGb < 16) upgrades.push('Расширение ОЗУ до 16 ГБ позволит комфортно вести Unity и Blender.');
-  if (data.ssdFreeGb > 0 && data.ssdFreeGb < 30) upgrades.push('Поставить SSD на 512 ГБ (или освободить место под проекты).');
-  if (data.batteryWearPct >= 35) upgrades.push('Планово заменить батарею для автономной работы без розеток.');
+  if (data.ssdFreeGb > 0 && data.ssdFreeGb < 30) upgrades.push('Поставить SSD на 512 ГБ (или освободить место от старых проектов).');
+  if (data.batteryWearPct >= 35) upgrades.push('При случае заменить батарею, чтобы ноутбук дольше жил без розетки.');
   const upgradeAdvice =
     upgrades.length > 0
       ? upgrades.join(' ')
-      : 'Апгрейд сейчас не требуется — конфигурация хорошо закрывает задачи KIBERone.';
+      : 'Апгрейд сейчас не требуется — ноутбук уверенно справляется с учебными программами.';
 
   return {
     autoHealthStatus,
@@ -459,6 +463,339 @@ export function evaluateHealthAndAdvice(
     actionsForMaster: actionsForMaster.slice(0, 12),
     upgradeAdvice,
   };
+}
+
+export interface TranslatedSystemError {
+  rawLine: string;
+  timestamp: string;
+  source: string;
+  titleRu: string;
+  explanationRu: string;
+  canSelfFix: boolean;
+}
+
+export function translateWindowsErrors(rawReportSnippet?: string): TranslatedSystemError[] {
+  if (!rawReportSnippet) return [];
+  const lines = rawReportSnippet.split(/\r?\n/);
+  const errLines: string[] = [];
+  let inErrors = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (/^===/.test(t)) {
+      if (inErrors) break;
+      if (/RECENT CRITICAL ERRORS|ОШИБКИ/i.test(t)) inErrors = true;
+      continue;
+    }
+    if (inErrors && t) errLines.push(t);
+  }
+
+  return errLines.slice(0, 15).map((raw) => {
+    const m = raw.match(/^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s+\[([^\]]+)\]\s*(.*)$/);
+    const timestamp = m ? m[1] : '';
+    const source = m ? m[2] : 'Windows';
+    const msg = m ? m[3] : raw;
+    const combined = `${source} ${msg}`.toLowerCase();
+
+    let titleRu = 'Фоновый сбой Windows';
+    let explanationRu = 'Обычная программная ошибка Windows. Если компьютер не зависает на уроках, ремонт не нужен — помогает кнопка «Проверка файлов Windows».';
+    let canSelfFix = true;
+
+    if (/kernel-power|неждан|unexpected|reboot|перезагрузил|выключил/i.test(combined)) {
+      titleRu = 'Резкое выключение или потеря питания';
+      explanationRu = 'Ноутбук выключили удержанием кнопки питания, закрыли во время работы или он полностью разрядился. Обычно это не поломка.';
+      canSelfFix = true;
+    } else if (/disk|ntfs|storahci|nvme|volsnap|bad block|диск/i.test(combined)) {
+      titleRu = 'Ошибка чтения или записи диска';
+      explanationRu = 'Windows с трудом прочитала данные с накопителя. Если ошибка повторяется часто — лучше проверить SSD у мастера.';
+      canSelfFix = false;
+    } else if (/display|nvlddmkm|amdkmdag|igfx|dwm|видео|график/i.test(combined)) {
+      titleRu = 'Сбой драйвера экрана';
+      explanationRu = 'На секунду подвисала или моргала картинка из-за видеодрайвера. Ремонт не требуется, можно обновить драйвер.';
+      canSelfFix = true;
+    } else if (/netwtw|wlan|tcpip|dns|rtwlane|e1d|сеть|wi-fi/i.test(combined)) {
+      titleRu = 'Кратковременный сбой Wi-Fi или сети';
+      explanationRu = 'Пропадал интернет или сбились настройки сети. Исправляется кнопкой «Сбросить сеть и DNS».';
+      canSelfFix = true;
+    } else if (/whea|thermal|acpi|battery|перегрев|hardware/i.test(combined)) {
+      titleRu = 'Предупреждение по питанию или нагреву';
+      explanationRu = 'Датчик зафиксировал перегрев или скачок питания. Проверьте, чтобы ноутбук стоял на ровном столе и зарядка сидела плотно.';
+      canSelfFix = false;
+    } else if (/service control manager|dcom|distributedcom|update|trustedinstaller|служб/i.test(combined)) {
+      titleRu = 'Задержка фоновой службы или обновления';
+      explanationRu = 'Одна из служебных программ Windows запустилась с задержкой. На уроки это не влияет и ремонта не требует.';
+      canSelfFix = true;
+    }
+
+    return {
+      rawLine: raw,
+      timestamp,
+      source,
+      titleRu,
+      explanationRu,
+      canSelfFix,
+    };
+  });
+}
+
+export interface SubsystemDiagnostic {
+  key: 'battery' | 'disk' | 'system' | 'security' | 'performance' | 'hardware';
+  title: string;
+  status: 'ok' | 'warn' | 'error';
+  shortBadge: string;
+  humanSummary: string;
+  advice: string;
+  fixMode: 'none' | 'self' | 'master';
+  recommendedCommand?: CommandType;
+  recommendedCommandLabel?: string;
+}
+
+export function buildLaptopDiagnosticsBreakdown(
+  laptop: LaptopRecord,
+  settings?: Pick<SchoolSettings, 'batteryWarnPct' | 'diskWarnGb'>,
+): {
+  cardNodes: SubsystemDiagnostic[];
+  allNodes: SubsystemDiagnostic[];
+  windowsErrors: TranslatedSystemError[];
+  overallFixMode: 'ok' | 'self' | 'master';
+} {
+  const batteryWarn = settings?.batteryWarnPct ?? 25;
+  const diskWarn = settings?.diskWarnGb ?? 25;
+  const mc = laptop.manualCheck || DEFAULT_MANUAL_CHECK;
+  const windowsErrors = translateWindowsErrors(laptop.rawReportSnippet);
+
+  // 1. Battery
+  let battery: SubsystemDiagnostic;
+  if (laptop.batteryWearPct >= 55) {
+    battery = {
+      key: 'battery',
+      title: 'Батарея и питание',
+      status: 'error',
+      shortBadge: `−${laptop.batteryWearPct}%`,
+      humanSummary: `Сильный износ аккумулятора (${laptop.batteryWearPct}%${laptop.batteryCycles ? `, ${laptop.batteryCycles} циклов` : ''}). Быстро садится без розетки.`,
+      advice: 'Пора заменить аккумулятор у мастера; пока ноутбук может работать только от розетки.',
+      fixMode: 'master',
+    };
+  } else if (laptop.batteryWearPct >= batteryWarn) {
+    battery = {
+      key: 'battery',
+      title: 'Батарея и питание',
+      status: 'warn',
+      shortBadge: `−${laptop.batteryWearPct}%`,
+      humanSummary: `Умеренный износ (${laptop.batteryWearPct}%). Это естественный износ — батарея держит чуть меньше новой, но для урока хватает.`,
+      advice: 'В ремонт нести не нужно. Сажайте ученика ближе к розетке на длинных занятиях.',
+      fixMode: 'self',
+    };
+  } else {
+    battery = {
+      key: 'battery',
+      title: 'Батарея и питание',
+      status: 'ok',
+      shortBadge: `−${laptop.batteryWearPct}%`,
+      humanSummary: `Аккумулятор в хорошем состоянии (износ ${laptop.batteryWearPct}%). ${laptop.powerOnline ? 'Сейчас подключён к сети.' : 'Спокойно держит от батареи.'}`,
+      advice: 'Работает отлично, ничего делать не нужно.',
+      fixMode: 'none',
+    };
+  }
+
+  // 2. Disk SSD
+  let disk: SubsystemDiagnostic;
+  if (laptop.smartWarning) {
+    disk = {
+      key: 'disk',
+      title: 'Накопитель SSD',
+      status: 'error',
+      shortBadge: 'SMART !',
+      humanSummary: 'Накопитель подаёт сигнал о скорой поломке (SMART). Есть риск потери файлов.',
+      advice: 'Срочно скопируйте проекты учеников и отдайте ноутбук мастеру на замену SSD.',
+      fixMode: 'master',
+    };
+  } else if (laptop.ssdFreeGb > 0 && laptop.ssdFreeGb < diskWarn) {
+    disk = {
+      key: 'disk',
+      title: 'Накопитель SSD',
+      status: 'warn',
+      shortBadge: `${laptop.ssdFreeGb} ГБ`,
+      humanSummary: `Осталось мало места на диске (${laptop.ssdFreeGb} ГБ${laptop.diskTotalGb ? ` из ${laptop.diskTotalGb} ГБ` : ''}). Программы могут подтормаживать.`,
+      advice: 'Можно поправить самим в один клик — очистить временные файлы и корзину с сайта.',
+      fixMode: 'self',
+      recommendedCommand: 'clean_temp',
+      recommendedCommandLabel: 'Очистить диск с сайта',
+    };
+  } else {
+    disk = {
+      key: 'disk',
+      title: 'Накопитель SSD',
+      status: 'ok',
+      shortBadge: laptop.ssdFreeGb ? `${laptop.ssdFreeGb} ГБ` : 'ОК',
+      humanSummary: laptop.ssdFreeGb
+        ? `Диск исправен, свободно ${laptop.ssdFreeGb} ГБ${laptop.diskTotalGb ? ` из ${laptop.diskTotalGb} ГБ` : ''}. Места под проекты хватает.`
+        : 'Проблем с диском не зафиксировано.',
+      advice: 'Всё в порядке.',
+      fixMode: 'none',
+    };
+  }
+
+  // 3. System stability (errors + startup bloat + games)
+  const bloatStartup = (laptop.startupItems || []).filter((item) => BLOAT_STARTUP_PATTERNS.some((p) => p.test(item)));
+  const hasSeriousDiskErr = windowsErrors.some((e) => !e.canSelfFix);
+  let system: SubsystemDiagnostic;
+  if (laptop.criticalErrorsCount >= 10) {
+    system = {
+      key: 'system',
+      title: 'Стабильность Windows',
+      status: 'warn',
+      shortBadge: `${laptop.criticalErrorsCount} сб.`,
+      humanSummary: `В журнале Windows за 2 недели записано ${laptop.criticalErrorsCount} сбоев${windowsErrors[0] ? ` (чаще всего: ${windowsErrors[0].titleRu.toLowerCase()})` : ''}. Само железо при этом цело.`,
+      advice: hasSeriousDiskErr
+        ? 'Если ноутбук подвисает на уроках — покажите список ошибок ниже мастеру; иначе можно нажать «Проверка файлов Windows».'
+        : 'В ремонт нести не нужно. Если ученики не жалуются на вылеты, просто проведите проверку файлов Windows с сайта.',
+      fixMode: 'self',
+      recommendedCommand: 'check_system_files',
+      recommendedCommandLabel: 'Проверить файлы Windows',
+    };
+  } else if (laptop.criticalErrorsCount > 0 || bloatStartup.length >= 2 || laptop.installedGames.length > 0) {
+    const bits: string[] = [];
+    if (laptop.criticalErrorsCount > 0) bits.push(`${laptop.criticalErrorsCount} мелких сбоев Windows`);
+    if (bloatStartup.length >= 2) bits.push(`перегружена автозагрузка (${bloatStartup.length})`);
+    if (laptop.installedGames.length > 0) bits.push(`лишние игры (${laptop.installedGames.length})`);
+    system = {
+      key: 'system',
+      title: 'Стабильность Windows',
+      status: 'warn',
+      shortBadge: laptop.criticalErrorsCount > 0 ? `${laptop.criticalErrorsCount} сб.` : 'Опт.',
+      humanSummary: `Система работает, но замечено: ${bits.join(', ')}. Это не поломка.`,
+      advice:
+        bloatStartup.length >= 2
+          ? 'Можно ускорить загрузку Windows кнопкой с сайта или удалить лишние игры.'
+          : 'Ноутбук можно спокойно выдавать на урок; при случае очистите лишнее сами.',
+      fixMode: 'self',
+      recommendedCommand: bloatStartup.length >= 2 ? 'trim_startup' : undefined,
+      recommendedCommandLabel: bloatStartup.length >= 2 ? 'Ускорить автозагрузку' : undefined,
+    };
+  } else {
+    system = {
+      key: 'system',
+      title: 'Стабильность Windows',
+      status: 'ok',
+      shortBadge: '0 сб.',
+      humanSummary: 'Критических ошибок Windows и тормозов автозагрузки не найдено.',
+      advice: 'Система работает стабильно, ничего настраивать не нужно.',
+      fixMode: 'none',
+    };
+  }
+
+  // 4. Security (Defender + password)
+  let security: SubsystemDiagnostic;
+  if (laptop.defenderStatus === 'Defender выключен') {
+    security = {
+      key: 'security',
+      title: 'Защита и безопасность',
+      status: 'warn',
+      shortBadge: 'Выкл.',
+      humanSummary: 'Встроенный антивирус Windows Defender отключён — детские флешки и загрузки не проверяются.',
+      advice: 'Можно исправить самим: запустите проверку антивирусом с сайта или включите «Безопасность Windows».',
+      fixMode: 'self',
+      recommendedCommand: 'defender_quick_scan',
+      recommendedCommandLabel: 'Проверить антивирусом',
+    };
+  } else if (laptop.unsecuredAccount) {
+    security = {
+      key: 'security',
+      title: 'Защита и безопасность',
+      status: 'warn',
+      shortBadge: 'Без пар.',
+      humanSummary: 'Антивирус работает, но на учётной записи Windows не стоит пароль.',
+      advice: 'В ремонт не нужно — при желании задайте простой школьный пароль.',
+      fixMode: 'self',
+    };
+  } else {
+    security = {
+      key: 'security',
+      title: 'Защита и безопасность',
+      status: 'ok',
+      shortBadge: laptop.defenderStatus === 'Defender активен' ? 'Защита ОК' : 'ОК',
+      humanSummary:
+        laptop.defenderStatus === 'Defender активен'
+          ? 'Антивирус Windows Defender включён и защищает систему.'
+          : 'Замечаний по защите нет.',
+      advice: 'Всё в порядке.',
+      fixMode: 'none',
+    };
+  }
+
+  // 5. Performance / RAM
+  const tierLabel =
+    laptop.powerTier === 'strong'
+      ? 'Мощный — легко тянет даже Unity и Blender 3D'
+      : laptop.powerTier === 'medium'
+        ? 'Средний — хорошо подходит для Scratch, Python, Figma и Roblox'
+        : 'Базовый — лучше ставить на Scratch, Python и веб-дизайн в браузере';
+  const performance: SubsystemDiagnostic = {
+    key: 'performance',
+    title: 'Память и учебные программы',
+    status: laptop.ramGb > 0 && laptop.ramGb < 8 ? 'warn' : 'ok',
+    shortBadge: laptop.ramGb ? `${laptop.ramGb} ГБ` : '—',
+    humanSummary: `${tierLabel}. Оперативной памяти: ${laptop.ramGb || '?'} ГБ.`,
+    advice:
+      laptop.ramGb > 0 && laptop.ramGb < 8
+        ? 'Это особенность комплектации (не поломка). Для тяжёлых 3D-курсов берите более мощный ноутбук.'
+        : 'Подходит для занятий по расписанию без доработок.',
+    fixMode: 'none',
+  };
+
+  // 6. Hardware physical check
+  const brokenHard: string[] = [];
+  const minorHard: string[] = [];
+  if (!mc.screenOk) brokenHard.push('экран');
+  if (!mc.keyboardOk) brokenHard.push('клавиатура');
+  if (!mc.chargerOk) brokenHard.push('зарядка / гнездо питания');
+  if (!mc.usbOk) minorHard.push('USB-порты');
+  if (!mc.portsOk) minorHard.push('HDMI / прочие порты');
+  if (!mc.mouseOk) minorHard.push('мышь');
+  if (!mc.soundOk) minorHard.push('звук / наушники');
+
+  let hardware: SubsystemDiagnostic;
+  if (brokenHard.length > 0) {
+    hardware = {
+      key: 'hardware',
+      title: 'Корпус, экран, клавиатура и порты',
+      status: 'error',
+      shortBadge: 'Поломка',
+      humanSummary: `При осмотре отмечена поломка: ${brokenHard.join(', ')}.`,
+      advice: 'Самостоятельно не починить — нужно передать ноутбук мастеру в ремонт.',
+      fixMode: 'master',
+    };
+  } else if (minorHard.length > 0) {
+    hardware = {
+      key: 'hardware',
+      title: 'Корпус, экран, клавиатура и порты',
+      status: 'warn',
+      shortBadge: 'Осмотр',
+      humanSummary: `Основные детали работают, но есть замечание: ${minorHard.join(', ')}.`,
+      advice: 'Проверьте замену мышки/наушников или свободный USB-разъём; если порт расшатан — покажите мастеру.',
+      fixMode: 'self',
+    };
+  } else {
+    hardware = {
+      key: 'hardware',
+      title: 'Корпус, экран, клавиатура и порты',
+      status: 'ok',
+      shortBadge: 'Исправно',
+      humanSummary: 'Экран, клавиатура, зарядка, мышь, звук и USB-порты отмечены как исправные.',
+      advice: 'Всё работает нормально.',
+      fixMode: 'none',
+    };
+  }
+
+  const cardNodes = [battery, disk, system, security];
+  const allNodes = [battery, disk, system, security, performance, hardware];
+  const overallFixMode: 'ok' | 'self' | 'master' = allNodes.some((n) => n.fixMode === 'master' || n.status === 'error')
+    ? 'master'
+    : allNodes.some((n) => n.status === 'warn' || n.fixMode === 'self')
+      ? 'self'
+      : 'ok';
+
+  return { cardNodes, allNodes, windowsErrors, overallFixMode };
 }
 
 export function getNextLaptopCode(existingCodes: string[]): string {
@@ -482,14 +819,13 @@ export function formatManagerReport(laptop: LaptopRecord, locationName: string):
     `Вывод: ${laptop.summaryShort}`,
     laptop.actionsForCoord.length ? `Что сделать самим: ${laptop.actionsForCoord.join('; ')}` : '',
     laptop.actionsForMaster.length ? `Для мастера: ${laptop.actionsForMaster.join('; ')}` : '',
-    laptop.rustdeskId ? `RustDesk ID: ${laptop.rustdeskId}` : '',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
 export function exportLaptopsCsv(laptops: LaptopRecord[], locationMap: Record<LocationKey, string>): void {
-  const header = ['Номер', 'Локация', 'Использование', 'Тех. статус', 'Имя ПК', 'Модель', 'Мощность', 'ОЗУ (ГБ)', 'Диск свободно (ГБ)', 'Износ АКБ %', 'Особые приметы', 'RustDesk ID', 'Вывод', 'Замечания'];
+  const header = ['Номер', 'Локация', 'Использование', 'Тех. статус', 'Имя ПК', 'Модель', 'Мощность', 'ОЗУ (ГБ)', 'Диск свободно (ГБ)', 'Износ АКБ %', 'Особые приметы', 'Вывод', 'Замечания'];
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = laptops.map((l) => [
     l.code,
@@ -503,7 +839,6 @@ export function exportLaptopsCsv(laptops: LaptopRecord[], locationMap: Record<Lo
     l.ssdFreeGb,
     l.batteryWearPct,
     l.identifyingMarks,
-    l.rustdeskId,
     l.summaryShort,
     l.manualCheck?.notes || '',
   ]);
@@ -530,7 +865,17 @@ export function generateAgentToken(): string {
 
 export function getDemoSeedData(ownerId: string): {
   laptops: Array<Omit<LaptopRecord, 'id' | 'ownerId'>>;
-  activities: Array<{ laptopCode: string; locationKey: LocationKey; appName: string; category: 'study' | 'browser' | 'game' | 'system'; minutes: number; date: string }>;
+  activities: Array<{
+    laptopCode: string;
+    locationKey: LocationKey;
+    appName: string;
+    windowTitle?: string;
+    category: 'study' | 'browser' | 'game' | 'system';
+    minutes: number;
+    date: string;
+    startedAtIso?: string;
+    lastSeenAtIso?: string;
+  }>;
 } {
   const today = new Date().toISOString().slice(0, 10);
   const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
@@ -540,7 +885,6 @@ export function getDemoSeedData(ownerId: string): {
       locationKey: 'pobeda',
       usageStatus: 'active',
       hostname: 'KIBER-BDM7RCE',
-      rustdeskId: '418203914',
       chassisType: 'dark_office',
       identifyingMarks: 'Тёмно-серый корпус, на зарядке белая бирка «П1»',
       model: 'Lenovo ThinkPad E15 Gen 4',
@@ -581,7 +925,6 @@ export function getDemoSeedData(ownerId: string): {
       locationKey: 'pobeda',
       usageStatus: 'active',
       hostname: 'KIBER-POBEDA-02',
-      rustdeskId: '502918344',
       chassisType: 'silver_ultrabook',
       identifyingMarks: 'Серебристый металл, маленькая наклейка робота справа',
       model: 'ASUS VivoBook 15 X1502',
@@ -622,7 +965,6 @@ export function getDemoSeedData(ownerId: string): {
       locationKey: 'mongora',
       usageStatus: 'active',
       hostname: 'KIBER-MONGORA-01',
-      rustdeskId: '771934120',
       chassisType: 'black_gaming',
       identifyingMarks: 'Матовый чёрный корпус, тяжёлый блок питания с зелёной стяжкой',
       model: 'Acer Nitro 5 AN515-58',
@@ -663,7 +1005,6 @@ export function getDemoSeedData(ownerId: string): {
       locationKey: 'mongora',
       usageStatus: 'repair',
       hostname: 'KIBER-MONGORA-07',
-      rustdeskId: '',
       chassisType: 'light_compact',
       identifyingMarks: 'Светло-серый, небольшая потёртость на левом углу крышки',
       model: 'HP Laptop 15s-eq2',
@@ -704,7 +1045,6 @@ export function getDemoSeedData(ownerId: string): {
       locationKey: 'pobeda',
       usageStatus: 'reserve',
       hostname: 'KIBER-POBEDA-RES',
-      rustdeskId: '634901288',
       chassisType: 'dark_office',
       identifyingMarks: 'Чёрный матовый Dell, лежит на верхней полке шкафа',
       model: 'Dell Latitude 5420',
@@ -746,15 +1086,105 @@ export function getDemoSeedData(ownerId: string): {
   return {
     laptops: rawBase,
     activities: [
-      { laptopCode: 'NB-01', locationKey: 'pobeda', appName: 'Roblox Studio', category: 'study', minutes: 140, date: today },
-      { laptopCode: 'NB-01', locationKey: 'pobeda', appName: 'VS Code (Python)', category: 'study', minutes: 95, date: today },
-      { laptopCode: 'NB-01', locationKey: 'pobeda', appName: 'Chrome (Figma)', category: 'browser', minutes: 45, date: today },
-      { laptopCode: 'NB-02', locationKey: 'pobeda', appName: 'Scratch', category: 'study', minutes: 80, date: today },
-      { laptopCode: 'NB-02', locationKey: 'pobeda', appName: 'Steam / CS2', category: 'game', minutes: 35, date: today },
-      { laptopCode: 'NB-02', locationKey: 'pobeda', appName: 'Chrome', category: 'browser', minutes: 50, date: yesterday },
-      { laptopCode: 'NB-03', locationKey: 'mongora', appName: 'Unity', category: 'study', minutes: 165, date: today },
-      { laptopCode: 'NB-03', locationKey: 'mongora', appName: 'Blender 3D', category: 'study', minutes: 110, date: yesterday },
-      { laptopCode: 'NB-03', locationKey: 'mongora', appName: 'Figma', category: 'study', minutes: 40, date: yesterday },
+      {
+        laptopCode: 'NB-01',
+        locationKey: 'pobeda',
+        appName: 'RobloxStudioBeta',
+        windowTitle: 'Roblox Studio — Obby Parkour v2',
+        category: 'study',
+        minutes: 45,
+        date: today,
+        startedAtIso: `${today}T12:15:00`,
+        lastSeenAtIso: `${today}T13:00:00`,
+      },
+      {
+        laptopCode: 'NB-01',
+        locationKey: 'pobeda',
+        appName: 'Code',
+        windowTitle: 'bot.py — Visual Studio Code',
+        category: 'study',
+        minutes: 35,
+        date: today,
+        startedAtIso: `${today}T11:30:00`,
+        lastSeenAtIso: `${today}T12:05:00`,
+      },
+      {
+        laptopCode: 'NB-01',
+        locationKey: 'pobeda',
+        appName: 'chrome',
+        windowTitle: 'Google Картинки — Google Chrome',
+        category: 'browser',
+        minutes: 12,
+        date: today,
+        startedAtIso: `${today}T12:20:00`,
+        lastSeenAtIso: `${today}T12:32:00`,
+      },
+      {
+        laptopCode: 'NB-02',
+        locationKey: 'pobeda',
+        appName: 'Scratch',
+        windowTitle: 'Scratch 3 — Космическая игра',
+        category: 'study',
+        minutes: 50,
+        date: today,
+        startedAtIso: `${today}T10:10:00`,
+        lastSeenAtIso: `${today}T11:00:00`,
+      },
+      {
+        laptopCode: 'NB-02',
+        locationKey: 'pobeda',
+        appName: 'cs2',
+        windowTitle: 'Counter-Strike 2',
+        category: 'game',
+        minutes: 25,
+        date: today,
+        startedAtIso: `${today}T12:20:00`,
+        lastSeenAtIso: `${today}T12:45:00`,
+      },
+      {
+        laptopCode: 'NB-02',
+        locationKey: 'pobeda',
+        appName: 'msedge',
+        windowTitle: 'YouTube — Microsoft Edge',
+        category: 'game',
+        minutes: 18,
+        date: yesterday,
+        startedAtIso: `${yesterday}T14:40:00`,
+        lastSeenAtIso: `${yesterday}T14:58:00`,
+      },
+      {
+        laptopCode: 'NB-03',
+        locationKey: 'mongora',
+        appName: 'Unity',
+        windowTitle: 'Unity 2022.3 — Level_1.unity',
+        category: 'study',
+        minutes: 60,
+        date: today,
+        startedAtIso: `${today}T11:00:00`,
+        lastSeenAtIso: `${today}T12:00:00`,
+      },
+      {
+        laptopCode: 'NB-03',
+        locationKey: 'mongora',
+        appName: 'blender',
+        windowTitle: 'Blender — character.blend',
+        category: 'study',
+        minutes: 55,
+        date: yesterday,
+        startedAtIso: `${yesterday}T15:10:00`,
+        lastSeenAtIso: `${yesterday}T16:05:00`,
+      },
+      {
+        laptopCode: 'NB-03',
+        locationKey: 'mongora',
+        appName: 'chrome',
+        windowTitle: 'Figma — Главный экран приложения — Google Chrome',
+        category: 'study',
+        minutes: 40,
+        date: yesterday,
+        startedAtIso: `${yesterday}T16:10:00`,
+        lastSeenAtIso: `${yesterday}T16:50:00`,
+      },
     ],
   };
 }

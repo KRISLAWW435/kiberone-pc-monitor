@@ -7,9 +7,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  BatteryCharging,
   CheckCircle2,
   ExternalLink,
   FolderOpen,
+  HardDrive,
   Laptop,
   LayoutGrid,
   List,
@@ -19,6 +21,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Trash2,
   UploadCloud,
   XCircle,
@@ -45,10 +48,12 @@ import {
   type UsageStatus,
 } from './types';
 import {
+  buildLaptopDiagnosticsBreakdown,
   evaluateHealthAndAdvice,
   exportLaptopsCsv,
   getDemoSeedData,
   type ParsedReportResult,
+  type SubsystemDiagnostic,
 } from './lib/diagnostics';
 import {
   clearFolderHandleFromIdb,
@@ -57,6 +62,7 @@ import {
   loadFolderHandleFromIdb,
   loadLocalState,
   pickSyncFolder,
+  readSyncActivity,
   readSyncFolder,
   readSyncScreens,
   saveDbSnapshotToFolder,
@@ -66,6 +72,7 @@ import {
   writeCommandToFolder,
   type FolderHandleLike,
   type PersistedState,
+  type SyncActivityEntry,
 } from './lib/storage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LaptopImage } from './components/LaptopImage';
@@ -165,6 +172,167 @@ function readHashLaptopId(): string | null {
 const POWER_WEIGHT: Record<PowerTier, number> = { strong: 3, medium: 2, weak: 1 };
 const HEALTH_WEIGHT: Record<HealthStatus, number> = { red: 3, yellow: 2, green: 1 };
 
+function mergeIncomingActivity(
+  prev: ActivityLogRecord[],
+  incoming: SyncActivityEntry[],
+  laptopsList: LaptopRecord[],
+): { next: ActivityLogRecord[]; changed: boolean } {
+  if (incoming.length === 0) return { next: prev, changed: false };
+  const hostMap = new Map<string, LaptopRecord>();
+  for (const lap of laptopsList) {
+    if (!lap.deletedAtIso && lap.hostname) {
+      hostMap.set(lap.hostname.toUpperCase(), lap);
+    }
+  }
+
+  const byKey = new Map<string, ActivityLogRecord>();
+  const makeKey = (row: {
+    laptopId: string;
+    hostname?: string;
+    startedAtIso?: string;
+    date: string;
+    appName: string;
+    windowTitle?: string;
+  }) => {
+    const scope = (row.hostname || row.laptopId).toUpperCase();
+    const startKey = row.startedAtIso ? row.startedAtIso.slice(0, 19) : row.date;
+    return `${scope}|${startKey}|${row.appName.toLowerCase()}|${(row.windowTitle || '').toLowerCase()}`;
+  };
+
+  for (const row of prev) {
+    byKey.set(makeKey(row), row);
+  }
+
+  let changed = false;
+  for (const item of incoming) {
+    const upperHost = item.hostname.toUpperCase();
+    const matchedLap = hostMap.get(upperHost);
+    const laptopId = matchedLap?.id || `host_${upperHost}`;
+    const laptopCode = matchedLap?.code || item.hostname;
+    const locationKey: LocationKey = matchedLap?.locationKey || 'pobeda';
+    const key = makeKey({
+      laptopId,
+      hostname: item.hostname,
+      startedAtIso: item.startedAtIso,
+      date: item.date,
+      appName: item.appName,
+      windowTitle: item.windowTitle,
+    });
+    const existing = byKey.get(key);
+    if (existing) {
+      const needsUpdate =
+        item.minutes > existing.minutes ||
+        (item.lastSeenAtIso && item.lastSeenAtIso > (existing.lastSeenAtIso || '')) ||
+        existing.laptopId !== laptopId ||
+        existing.laptopCode !== laptopCode;
+      if (needsUpdate) {
+        byKey.set(key, {
+          ...existing,
+          laptopId,
+          laptopCode,
+          locationKey,
+          hostname: item.hostname,
+          windowTitle: item.windowTitle || existing.windowTitle,
+          minutes: Math.max(existing.minutes, item.minutes),
+          lastSeenAtIso:
+            item.lastSeenAtIso && item.lastSeenAtIso > (existing.lastSeenAtIso || '')
+              ? item.lastSeenAtIso
+              : existing.lastSeenAtIso,
+        });
+        changed = true;
+      }
+    } else {
+      byKey.set(key, {
+        id: makeId('act'),
+        ownerId: 'local',
+        laptopId,
+        laptopCode,
+        locationKey,
+        hostname: item.hostname,
+        date: item.date,
+        appName: item.appName,
+        windowTitle: item.windowTitle || undefined,
+        category: item.category,
+        minutes: item.minutes,
+        startedAtIso: item.startedAtIso || undefined,
+        lastSeenAtIso: item.lastSeenAtIso || item.startedAtIso || undefined,
+      });
+      changed = true;
+    }
+  }
+
+  if (!changed) return { next: prev, changed: false };
+
+  const sorted = Array.from(byKey.values())
+    .sort((a, b) => {
+      const aKey = a.startedAtIso || `${a.date}T00:00:00`;
+      const bKey = b.startedAtIso || `${b.date}T00:00:00`;
+      return bKey.localeCompare(aKey);
+    })
+    .slice(0, 800);
+
+  return { next: sorted, changed: true };
+}
+
+const CARD_NODE_ICONS: Record<'battery' | 'disk' | 'system' | 'security', typeof BatteryCharging> = {
+  battery: BatteryCharging,
+  disk: HardDrive,
+  system: Activity,
+  security: ShieldCheck,
+};
+
+const CARD_NODE_SHORT_NAMES: Record<'battery' | 'disk' | 'system' | 'security', string> = {
+  battery: 'Батарея',
+  disk: 'Диск',
+  system: 'Система',
+  security: 'Защита',
+};
+
+function reconcileLaptopDiagnostics(
+  lap: LaptopRecord,
+  s?: Pick<SchoolSettings, 'batteryWarnPct' | 'diskWarnGb'>,
+): LaptopRecord {
+  if (lap.deletedAtIso) return lap;
+  if (
+    !lap.hostname &&
+    !lap.rawReportSnippet &&
+    lap.ramGb === 0 &&
+    lap.summaryShort.startsWith('Карточка создана вручную')
+  ) {
+    return lap;
+  }
+  const evalRes = evaluateHealthAndAdvice(
+    {
+      ramGb: lap.ramGb,
+      ssdFreeGb: lap.ssdFreeGb,
+      batteryWearPct: lap.batteryWearPct,
+      powerOnline: lap.powerOnline,
+      smartWarning: lap.smartWarning,
+      defenderStatus: lap.defenderStatus,
+      unsecuredAccount: lap.unsecuredAccount,
+      criticalErrorsCount: lap.criticalErrorsCount,
+      installedGames: lap.installedGames || [],
+      startupItems: lap.startupItems || [],
+      gpu: lap.gpu,
+      cpu: lap.cpu,
+      manualCheck: lap.manualCheck || DEFAULT_MANUAL_CHECK,
+    },
+    s,
+  );
+  return {
+    ...lap,
+    powerTier: evalRes.powerTier,
+    compatibility: evalRes.compatibility,
+    autoHealthStatus: evalRes.autoHealthStatus,
+    healthStatus: lap.manualOverrideReason ? lap.healthStatus : evalRes.autoHealthStatus,
+    summaryShort: evalRes.summaryShort,
+    summaryMaster: evalRes.summaryMaster,
+    upgradeAdvice: evalRes.upgradeAdvice,
+    actionsForCoord: evalRes.actionsForCoord,
+    actionsForMaster: evalRes.actionsForMaster,
+  };
+}
+
 function DashboardApp() {
   const initialState = useMemo(() => loadLocalState(), []);
 
@@ -173,7 +341,9 @@ function DashboardApp() {
     initialState.locations.length === 2 ? initialState.locations : createDefaultLocations(),
   );
   const [laptops, setLaptops] = useState<LaptopRecord[]>(() =>
-    [...initialState.laptops].sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
+    [...initialState.laptops]
+      .map((l) => reconcileLaptopDiagnostics(l, initialState.settings))
+      .sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
   );
   const [commands, setCommands] = useState<AgentCommandRecord[]>(initialState.commands);
   const [activityLogs, setActivityLogs] = useState<ActivityLogRecord[]>(initialState.activityLogs);
@@ -201,6 +371,10 @@ function DashboardApp() {
   const [syncingScreens, setSyncingScreens] = useState(false);
   const [autoRefreshScreens, setAutoRefreshScreens] = useState(true);
   const [lastScreenPollAtIso, setLastScreenPollAtIso] = useState('');
+
+  // Activity filter & refresh state
+  const [activityLaptopFilter, setActivityLaptopFilter] = useState<string>('all');
+  const [syncingActivity, setSyncingActivity] = useState(false);
 
   // Filters & sorting on main view
   const [searchQuery, setSearchQuery] = useState('');
@@ -346,8 +520,11 @@ function DashboardApp() {
           setLocations(
             Array.isArray(rdb.locations) && rdb.locations.length === 2 ? rdb.locations : createDefaultLocations(),
           );
+          const nextSettings = rdb.settings || localState.settings;
           setLaptops(
-            [...rdb.laptops].sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
+            [...rdb.laptops]
+              .map((l) => reconcileLaptopDiagnostics(l, nextSettings))
+              .sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
           );
           if (Array.isArray(rdb.commands)) setCommands(rdb.commands);
           if (Array.isArray(rdb.activityLogs)) setActivityLogs(rdb.activityLogs);
@@ -408,7 +585,6 @@ function DashboardApp() {
                 agentConnected: true,
                 lastSeenAtIso: match.receivedAtIso,
                 powerOnline: match.powerOnline,
-                rustdeskId: lap.rustdeskId || match.rustdeskId || '',
               };
             }),
           );
@@ -426,11 +602,22 @@ function DashboardApp() {
         });
         setLastScreenPollAtIso(new Date().toISOString());
 
-        if (freshReports.length > 0 || updatedCmdCount > 0 || mergedAny || updatedHeartbeats > 0) {
+        const incomingActivity = await readSyncActivity(handle);
+        let activityChanged = false;
+        if (incomingActivity.length > 0) {
+          setActivityLogs((prev) => {
+            const merged = mergeIncomingActivity(prev, incomingActivity, currentStateRef.current.laptops);
+            activityChanged = merged.changed;
+            return merged.next;
+          });
+        }
+
+        if (freshReports.length > 0 || updatedCmdCount > 0 || mergedAny || updatedHeartbeats > 0 || activityChanged) {
           const parts: string[] = [];
           if (mergedAny) parts.push('база обновлена из папки');
           if (freshReports.length > 0) parts.push(`новых отчётов: ${freshReports.length}`);
           if (updatedCmdCount > 0) parts.push(`ответов команд: ${updatedCmdCount}`);
+          if (activityChanged) parts.push('журнал активности обновлён');
           notify(`Синхронизация завершена: ${parts.join(', ')}`, 'success');
         } else if (!silent) {
           notify('Папка проверена — новых отчётов и изменений пока нет', 'info');
@@ -493,6 +680,50 @@ function DashboardApp() {
     }, 10000);
     return () => clearInterval(id);
   }, [section, autoRefreshScreens, connectedFolderName, folderPermissionNeeded, refreshScreens]);
+
+  const refreshActivity = useCallback(
+    async (silent = false) => {
+      const handle = folderHandleRef.current;
+      if (!handle) {
+        if (!silent) notify('Сначала подключите общую папку Google Диска или Яндекс.Диска.', 'info');
+        return;
+      }
+      setSyncingActivity(true);
+      try {
+        const perm = await ensureFolderPermission(handle, !silent);
+        if (perm !== 'granted') {
+          setFolderPermissionNeeded(true);
+          if (!silent) notify('Разрешите браузеру доступ к папке синхронизации.', 'info');
+          return;
+        }
+        setFolderPermissionNeeded(false);
+        const incoming = await readSyncActivity(handle);
+        let changed = false;
+        setActivityLogs((prev) => {
+          const merged = mergeIncomingActivity(prev, incoming, currentStateRef.current.laptops);
+          changed = merged.changed;
+          return merged.next;
+        });
+        if (!silent) {
+          notify(
+            changed ? 'Журнал активности обновлён' : 'Новых записей активности пока нет',
+            changed ? 'success' : 'info',
+          );
+        }
+      } catch {
+        if (!silent) notify('Не удалось прочитать папку активности.', 'error');
+      } finally {
+        setSyncingActivity(false);
+      }
+    },
+    [notify],
+  );
+
+  // Refresh activity quietly when switching to the Activity tab
+  useEffect(() => {
+    if (section !== 'activity' || !connectedFolderName || folderPermissionNeeded) return;
+    refreshActivity(true);
+  }, [section, connectedFolderName, folderPermissionNeeded, refreshActivity]);
 
   // Restore saved Google Drive / Yandex.Disk folder handle after page reload
   useEffect(() => {
@@ -696,7 +927,6 @@ function DashboardApp() {
     code: string;
     existingLaptopId?: string;
     identifyingMarks: string;
-    rustdeskId: string;
     source: 'upload' | 'agent';
     activity?: PendingAgentReport['activity'];
     pendingReportId?: string;
@@ -708,7 +938,6 @@ function DashboardApp() {
       code,
       existingLaptopId,
       identifyingMarks,
-      rustdeskId,
       source,
       activity,
       pendingReportId,
@@ -744,7 +973,6 @@ function DashboardApp() {
       locationKey,
       usageStatus,
       hostname: parsed.hostname,
-      rustdeskId: rustdeskId || existing?.rustdeskId || '',
       googleRemoteUrl: existing?.googleRemoteUrl,
       chassisType: existing?.chassisType || parsed.chassisType,
       customPhotos: existing?.customPhotos,
@@ -805,20 +1033,19 @@ function DashboardApp() {
     }));
 
     if (activity && activity.length > 0) {
-      const newActs: ActivityLogRecord[] = activity.slice(0, 6).map((a) => ({
-        id: makeId('act'),
-        ownerId: 'local',
-        laptopId,
-        laptopCode: code,
-        locationKey,
-        date: a.date || nowIso.slice(0, 10),
+      const mapped: SyncActivityEntry[] = activity.slice(0, 8).map((a) => ({
+        hostname: parsed.hostname || code,
         appName: a.appName.slice(0, 100),
+        windowTitle: (a.windowTitle || '').slice(0, 160),
         category: (['study', 'browser', 'game', 'system'].includes(a.category)
           ? a.category
           : 'system') as ActivityLogRecord['category'],
-        minutes: Math.max(0, Math.min(1440, Math.round(a.minutes))),
+        minutes: Math.max(1, Math.min(1440, Math.round(a.minutes))),
+        date: a.date || nowIso.slice(0, 10),
+        startedAtIso: a.startedAtIso || nowIso,
+        lastSeenAtIso: a.lastSeenAtIso || a.startedAtIso || nowIso,
       }));
-      setActivityLogs((prev) => [...newActs, ...prev].slice(0, 200));
+      setActivityLogs((prev) => mergeIncomingActivity(prev, mapped, [...laptops.filter((l) => l.id !== laptopId), nextRecord]).next);
     }
 
     if (pendingReportId) {
@@ -861,7 +1088,6 @@ function DashboardApp() {
     chassisType: ChassisType;
     customPhotos?: string[];
     identifyingMarks: string;
-    rustdeskId: string;
   }) => {
     const laptopId = makeId('lap');
     const ram = params.ramGb ?? 8;
@@ -900,7 +1126,6 @@ function DashboardApp() {
       locationKey: params.locationKey,
       usageStatus: params.usageStatus,
       hostname: '',
-      rustdeskId: params.rustdeskId,
       chassisType: params.chassisType,
       customPhotos: params.customPhotos?.length ? params.customPhotos : undefined,
       identifyingMarks: params.identifyingMarks,
@@ -974,7 +1199,7 @@ function DashboardApp() {
 
     if (added > 0) {
       const newActs: ActivityLogRecord[] = seed.activities
-        .map((act) => {
+        .map((act): ActivityLogRecord | null => {
           const lid = codeToId.get(act.laptopCode);
           if (!lid) return null;
           return {
@@ -985,16 +1210,19 @@ function DashboardApp() {
             locationKey: act.locationKey,
             date: act.date,
             appName: act.appName,
+            windowTitle: act.windowTitle,
             category: act.category,
             minutes: act.minutes,
+            startedAtIso: act.startedAtIso,
+            lastSeenAtIso: act.lastSeenAtIso,
           };
         })
-        .filter((x): x is ActivityLogRecord => Boolean(x));
+        .filter((x): x is ActivityLogRecord => x !== null);
 
       setLaptops((prev) =>
         [...prev, ...newLaptops].sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
       );
-      setActivityLogs((prev) => [...newActs, ...prev].slice(0, 200));
+      setActivityLogs((prev) => [...newActs, ...prev].slice(0, 800));
       touchUpdatedAt();
       closeLaptopPage();
       setSection('laptops');
@@ -1044,7 +1272,6 @@ function DashboardApp() {
           locationKey: safeLoc,
           usageStatus: safeUsage,
           hostname: String(raw.hostname || '').slice(0, 80),
-          rustdeskId: String(raw.rustdeskId || '').slice(0, 40),
           googleRemoteUrl:
             typeof raw.googleRemoteUrl === 'string' && /^https?:\/\//i.test(raw.googleRemoteUrl)
               ? raw.googleRemoteUrl.slice(0, 400)
@@ -1096,17 +1323,18 @@ function DashboardApp() {
           deletedAtIso: raw.deletedAtIso ? String(raw.deletedAtIso) : undefined,
         };
 
+        const reconciledDoc = reconcileLaptopDiagnostics(cleanDoc, settings);
         if (existingIdx >= 0) {
-          nextLaptops[existingIdx] = cleanDoc;
+          nextLaptops[existingIdx] = reconciledDoc;
         } else {
-          nextLaptops.push(cleanDoc);
+          nextLaptops.push(reconciledDoc);
         }
         count++;
       }
 
       setLaptops(nextLaptops.sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })));
       if (Array.isArray(parsed.activityLogs)) {
-        setActivityLogs(parsed.activityLogs.slice(0, 200));
+        setActivityLogs(parsed.activityLogs.slice(0, 800));
       }
       if (parsed.snapshots && typeof parsed.snapshots === 'object') {
         setSnapshots(parsed.snapshots);
@@ -1341,10 +1569,16 @@ function DashboardApp() {
               commands={commands}
               snapshots={selectedSnapshots}
               whitelistApps={settings.whitelistApps}
+              settings={settings}
               onBack={closeLaptopPage}
               onSave={handleSaveLaptop}
               onMoveToTrash={handleMoveToTrash}
               onQueueCommand={(lap, type) => handleQueueCommand(lap, type, 'coordinator')}
+              onOpenActivity={(lapId) => {
+                setActivityLaptopFilter(lapId);
+                closeLaptopPage();
+                setSection('activity');
+              }}
               onNotify={notify}
             />
           ) : section === 'laptops' ? (
@@ -1583,76 +1817,138 @@ function DashboardApp() {
                         : lap.healthStatus === 'yellow'
                           ? 'text-[#D97706]'
                           : 'text-[#DC2626]';
+                    const breakdown = buildLaptopDiagnosticsBreakdown(lap, settings);
+                    const verdictLabel =
+                      breakdown.overallFixMode === 'master'
+                        ? 'Нужен мастер'
+                        : breakdown.overallFixMode === 'self'
+                          ? 'Поправимо самим'
+                          : 'Всё работает';
+                    const verdictTone =
+                      breakdown.overallFixMode === 'master'
+                        ? 'text-[#DC2626]'
+                        : breakdown.overallFixMode === 'self'
+                          ? 'text-[#D97706]'
+                          : 'text-[#16A34A]';
+
                     return (
-                      <button
+                      <div
                         key={lap.id}
-                        type="button"
-                        onClick={() => openLaptopPage(lap.id)}
-                        className="text-left bg-white border border-[#E5E7EB] hover:border-[#2563EB]/70 rounded-2xl overflow-hidden transition-all hover:-translate-y-0.5 flex flex-col group"
+                        className="relative group bg-white border border-[#E5E7EB] hover:border-[#2563EB]/70 rounded-2xl transition-transform duration-150 hover:-translate-y-0.5 flex flex-col"
                       >
-                        {/* Storefront-style 4:3 product image */}
-                        <div className="aspect-[4/3] w-full bg-[#F8FAFC] border-b border-[#F1F5F9] overflow-hidden">
-                          <LaptopImage
-                            chassisType={lap.chassisType}
-                            customSrc={lap.customPhotos?.[0]}
-                            code={lap.code}
-                            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
-                          />
-                        </div>
-
-                        <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
-                          <div>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-lg font-bold text-[#111827] group-hover:text-[#2563EB] transition-colors">
-                                {lap.code}
-                              </span>
-                              <span
-                                className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap ${statusColor}`}
-                              >
-                                <StatusIcon className="w-3.5 h-3.5 shrink-0" />
-                                {HEALTH_LABELS[lap.healthStatus]}
-                              </span>
-                            </div>
-
-                            <div className="text-xs text-[#64748B] mt-1 truncate">
-                              {LOCATION_LABELS[lap.locationKey]} · {USAGE_STATUS_LABELS[lap.usageStatus]} ·{' '}
-                              {POWER_TIER_LABELS[lap.powerTier]}
-                            </div>
-
-                            <div className="text-[15px] font-semibold text-[#111827] mt-2 truncate">
-                              {lap.model || 'Модель не указана'}
-                            </div>
-
-                            <p className="text-xs text-[#475569] line-clamp-2 leading-relaxed mt-1.5">
-                              {lap.summaryShort}
-                            </p>
+                        <button
+                          type="button"
+                          onClick={() => openLaptopPage(lap.id)}
+                          className="text-left flex-1 flex flex-col rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                        >
+                          {/* Storefront-style 4:3 product image */}
+                          <div className="aspect-[4/3] w-full bg-[#F8FAFC] border-b border-[#F1F5F9] overflow-hidden rounded-t-2xl">
+                            <LaptopImage
+                              chassisType={lap.chassisType}
+                              customSrc={lap.customPhotos?.[0]}
+                              code={lap.code}
+                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                            />
                           </div>
 
-                          {lap.identifyingMarks && (
-                            <p className="text-[11px] text-[#64748B] truncate pt-1">
-                              Приметы: {lap.identifyingMarks}
-                            </p>
-                          )}
-                        </div>
+                          <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
+                            <div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-lg font-bold text-[#111827] group-hover:text-[#2563EB] transition-colors">
+                                  {lap.code}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap ${statusColor}`}
+                                >
+                                  <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+                                  {HEALTH_LABELS[lap.healthStatus]}
+                                </span>
+                              </div>
 
-                        <div className="px-5 py-3 border-t border-[#F1F5F9] flex items-center justify-between text-xs font-mono text-[#475569] tabular-nums bg-[#FAFAFB]">
-                          <span>ОЗУ {lap.ramGb || '—'} ГБ</span>
-                          <span className={lap.ssdFreeGb > 0 && lap.ssdFreeGb < 25 ? 'text-[#D97706] font-semibold' : ''}>
-                            SSD {lap.ssdFreeGb || '—'} ГБ
-                          </span>
-                          <span
-                            className={
-                              lap.batteryWearPct >= 55
-                                ? 'text-[#DC2626] font-semibold'
-                                : lap.batteryWearPct >= 25
-                                  ? 'text-[#D97706]'
-                                  : ''
-                            }
-                          >
-                            АКБ −{lap.batteryWearPct}%
-                          </span>
+                              <div className="text-xs text-[#64748B] mt-1 truncate">
+                                {LOCATION_LABELS[lap.locationKey]} · {USAGE_STATUS_LABELS[lap.usageStatus]} ·{' '}
+                                {POWER_TIER_LABELS[lap.powerTier]} · ОЗУ {lap.ramGb || '—'} ГБ
+                              </div>
+
+                              <div className="text-[15px] font-semibold text-[#111827] mt-2 truncate">
+                                {lap.model || 'Модель не указана'}
+                              </div>
+
+                              <p className="text-xs text-[#475569] line-clamp-2 leading-relaxed mt-1.5">
+                                {lap.summaryShort}
+                              </p>
+                            </div>
+
+                            {lap.identifyingMarks && (
+                              <p className="text-[11px] text-[#64748B] truncate pt-1">
+                                Приметы: {lap.identifyingMarks}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* 4 Color-Coded Subsystem Icons Footer: Батарея, Диск, Система, Защита */}
+                          <div className="px-4 py-3 border-t border-[#F1F5F9] grid grid-cols-4 gap-2 text-[11px] font-mono tabular-nums bg-[#FAFAFB] rounded-b-2xl">
+                            {breakdown.cardNodes.map((node) => {
+                              const k = node.key as 'battery' | 'disk' | 'system' | 'security';
+                              const NodeIcon = CARD_NODE_ICONS[k];
+                              const tone =
+                                node.status === 'ok'
+                                  ? 'text-[#16A34A]'
+                                  : node.status === 'warn'
+                                    ? 'text-[#D97706]'
+                                    : 'text-[#DC2626]';
+                              return (
+                                <span
+                                  key={node.key}
+                                  title={`${CARD_NODE_SHORT_NAMES[k]}: ${node.humanSummary}`}
+                                  className={`inline-flex items-center justify-center gap-1 font-medium whitespace-nowrap ${tone}`}
+                                >
+                                  <NodeIcon className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">{node.shortBadge}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </button>
+
+                        {/* Hover Quick-Stats Popover */}
+                        <div className="hidden md:block opacity-0 pointer-events-none group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-3 right-3 bottom-[52px] z-20 bg-white border border-[#E5E7EB] rounded-xl shadow-lg p-3.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#F1F5F9]">
+                            <span className="text-xs font-mono font-bold text-[#111827]">{lap.code} · Быстрая сводка</span>
+                            <span className={`text-[11px] font-semibold whitespace-nowrap ${verdictTone}`}>
+                              {verdictLabel}
+                            </span>
+                          </div>
+                          <div className="divide-y divide-[#F1F5F9] text-xs">
+                            {breakdown.cardNodes.map((node: SubsystemDiagnostic) => {
+                              const k = node.key as 'battery' | 'disk' | 'system' | 'security';
+                              const NodeIcon = CARD_NODE_ICONS[k];
+                              const tone =
+                                node.status === 'ok'
+                                  ? 'text-[#16A34A]'
+                                  : node.status === 'warn'
+                                    ? 'text-[#D97706]'
+                                    : 'text-[#DC2626]';
+                              const stText =
+                                node.status === 'ok' ? 'Норма' : node.status === 'warn' ? 'Внимание' : 'Ремонт';
+                              return (
+                                <div key={node.key} className="py-1.5 flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-[#334155]">
+                                    <NodeIcon className={`w-3.5 h-3.5 shrink-0 ${tone}`} />
+                                    {CARD_NODE_SHORT_NAMES[k]}
+                                  </span>
+                                  <span className={`font-mono tabular-nums font-medium whitespace-nowrap ${tone}`}>
+                                    {node.shortBadge} · {stText}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          <div className="pt-1.5 border-t border-[#F1F5F9] text-[11px] text-[#475569] leading-snug line-clamp-2">
+                            {lap.summaryShort}
+                          </div>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1815,6 +2111,12 @@ function DashboardApp() {
           {section === 'activity' && (
             <ActivityView
               logs={activityLogs}
+              laptops={activeLaptops}
+              selectedLaptopId={activityLaptopFilter}
+              onSelectLaptopId={setActivityLaptopFilter}
+              connectedFolderName={connectedFolderName}
+              syncingActivity={syncingActivity}
+              onRefreshActivity={() => refreshActivity(false)}
               onOpenLaptopById={(id) => openLaptopPage(id)}
               onGoToAgent={() => setSection('agent')}
             />

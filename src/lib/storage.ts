@@ -410,6 +410,64 @@ export async function readSyncScreens(
   return result;
 }
 
+export interface SyncActivityEntry {
+  hostname: string;
+  appName: string;
+  windowTitle: string;
+  category: 'study' | 'browser' | 'game' | 'system';
+  minutes: number;
+  date: string;
+  startedAtIso: string;
+  lastSeenAtIso: string;
+}
+
+export async function readSyncActivity(root: FolderHandleLike): Promise<SyncActivityEntry[]> {
+  const entries: SyncActivityEntry[] = [];
+  try {
+    const actDir = await root.getDirectoryHandle('activity', { create: true });
+    for await (const entry of actDir.values()) {
+      if (entry.kind !== 'file' || !entry.name.toLowerCase().endsWith('.json') || !entry.getFile) continue;
+      try {
+        const text = await (await entry.getFile()).text();
+        if (!text.trim()) continue;
+        const data = JSON.parse(text);
+        const fallbackHost = entry.name.slice(0, -5);
+        const host = String(data?.hostname || fallbackHost || '').trim();
+        if (!host) continue;
+        const list = Array.isArray(data?.entries) ? data.entries : [];
+        for (const item of list) {
+          const appName = String(item?.appName || '').trim().slice(0, 100);
+          if (!appName) continue;
+          const catRaw = String(item?.category || 'system');
+          const category = (['study', 'browser', 'game', 'system'].includes(catRaw)
+            ? catRaw
+            : 'system') as SyncActivityEntry['category'];
+          const startedAtIso = String(item?.startedAtIso || '').slice(0, 40);
+          const lastSeenAtIso = String(item?.lastSeenAtIso || startedAtIso).slice(0, 40);
+          const date =
+            String(item?.date || '').slice(0, 10) ||
+            (startedAtIso ? startedAtIso.slice(0, 10) : new Date().toISOString().slice(0, 10));
+          entries.push({
+            hostname: host,
+            appName,
+            windowTitle: String(item?.windowTitle || '').trim().slice(0, 160),
+            category,
+            minutes: Math.max(1, Math.min(1440, Math.round(Number(item?.minutes) || 1))),
+            date,
+            startedAtIso,
+            lastSeenAtIso,
+          });
+        }
+      } catch {
+        // Skip malformed or currently-syncing activity file
+      }
+    }
+  } catch {
+    // Folder missing or inaccessible
+  }
+  return entries;
+}
+
 export async function compressImageFileToDataUrl(
   file: File,
   maxWidth = 960,

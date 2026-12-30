@@ -1,18 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
+  BatteryCharging,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
+  Cpu,
   Edit3,
   ExternalLink,
+  HardDrive,
   ImagePlus,
   Printer,
+  RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Terminal,
   Trash2,
+  Wrench,
   X,
   XCircle,
 } from 'lucide-react';
@@ -32,9 +41,15 @@ import {
   type LaptopRecord,
   type LocationKey,
   type ManualCheck,
+  type SchoolSettings,
   type UsageStatus,
 } from '../types';
-import { evaluateHealthAndAdvice, formatManagerReport } from '../lib/diagnostics';
+import {
+  buildLaptopDiagnosticsBreakdown,
+  evaluateHealthAndAdvice,
+  formatManagerReport,
+  type SubsystemDiagnostic,
+} from '../lib/diagnostics';
 import { compressImageFileToDataUrl } from '../lib/storage';
 
 interface LaptopDetailPageProps {
@@ -43,10 +58,12 @@ interface LaptopDetailPageProps {
   commands: AgentCommandRecord[];
   snapshots: DiagnosticSnapshot[];
   whitelistApps: string[];
+  settings?: Pick<SchoolSettings, 'batteryWarnPct' | 'diskWarnGb'>;
   onBack: () => void;
   onSave: (laptopId: string, patch: Partial<LaptopRecord>) => Promise<void>;
   onMoveToTrash: (laptopId: string) => Promise<void>;
   onQueueCommand: (laptop: LaptopRecord, type: CommandType) => Promise<void>;
+  onOpenActivity?: (laptopId: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -62,16 +79,27 @@ const CHECK_FIELDS: Array<{ key: keyof Omit<ManualCheck, 'notes'>; label: string
   { key: 'soundOk', label: 'Звук / наушники' },
 ];
 
+const NODE_ICONS: Record<SubsystemDiagnostic['key'], typeof BatteryCharging> = {
+  battery: BatteryCharging,
+  disk: HardDrive,
+  system: Activity,
+  security: ShieldCheck,
+  performance: Cpu,
+  hardware: Wrench,
+};
+
 export function LaptopDetailPage({
   laptop,
   allLaptops,
   commands,
   snapshots,
   whitelistApps,
+  settings,
   onBack,
   onSave,
   onMoveToTrash,
   onQueueCommand,
+  onOpenActivity,
   onNotify,
 }: LaptopDetailPageProps) {
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -81,6 +109,7 @@ export function LaptopDetailPage({
   const [runningCmd, setRunningCmd] = useState<CommandType | null>(null);
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [editingSpecs, setEditingSpecs] = useState(false);
+  const [showWindowsErrors, setShowWindowsErrors] = useState(laptop.criticalErrorsCount > 0);
   const [overrideReason, setOverrideReason] = useState(laptop.manualOverrideReason || '');
   const [remoteUrlInput, setRemoteUrlInput] = useState(laptop.googleRemoteUrl || '');
 
@@ -97,7 +126,6 @@ export function LaptopDetailPage({
     ssdFreeGb: String(laptop.ssdFreeGb || 0),
     batteryWearPct: String(laptop.batteryWearPct || 0),
     batteryCycles: String(laptop.batteryCycles || 0),
-    rustdeskId: laptop.rustdeskId,
     googleRemoteUrl: laptop.googleRemoteUrl || '',
     identifyingMarks: laptop.identifyingMarks,
     notes: laptop.manualCheck?.notes || '',
@@ -117,7 +145,6 @@ export function LaptopDetailPage({
       ssdFreeGb: String(laptop.ssdFreeGb || 0),
       batteryWearPct: String(laptop.batteryWearPct || 0),
       batteryCycles: String(laptop.batteryCycles || 0),
-      rustdeskId: laptop.rustdeskId,
       googleRemoteUrl: laptop.googleRemoteUrl || '',
       identifyingMarks: laptop.identifyingMarks,
       notes: laptop.manualCheck?.notes || '',
@@ -127,6 +154,7 @@ export function LaptopDetailPage({
     setRemoteUrlInput(laptop.googleRemoteUrl || '');
     setActivePhotoIdx(0);
     setEditingSpecs(false);
+    setShowWindowsErrors(laptop.criticalErrorsCount > 0);
   }, [laptop.id]);
 
   const customPhotos = laptop.customPhotos || [];
@@ -182,21 +210,24 @@ export function LaptopDetailPage({
     const cyclesNum = Math.max(0, Math.round(Number(draft.batteryCycles) || 0));
     const nextCheck: ManualCheck = { ...laptop.manualCheck, notes: draft.notes.trim() };
 
-    const evalRes = evaluateHealthAndAdvice({
-      ramGb: ramNum,
-      ssdFreeGb: ssdFreeNum,
-      batteryWearPct: wearNum,
-      powerOnline: laptop.powerOnline,
-      smartWarning: laptop.smartWarning,
-      defenderStatus: laptop.defenderStatus,
-      unsecuredAccount: laptop.unsecuredAccount,
-      criticalErrorsCount: laptop.criticalErrorsCount,
-      installedGames: laptop.installedGames,
-      startupItems: laptop.startupItems,
-      gpu: draft.gpu.trim(),
-      cpu: draft.cpu.trim(),
-      manualCheck: nextCheck,
-    });
+    const evalRes = evaluateHealthAndAdvice(
+      {
+        ramGb: ramNum,
+        ssdFreeGb: ssdFreeNum,
+        batteryWearPct: wearNum,
+        powerOnline: laptop.powerOnline,
+        smartWarning: laptop.smartWarning,
+        defenderStatus: laptop.defenderStatus,
+        unsecuredAccount: laptop.unsecuredAccount,
+        criticalErrorsCount: laptop.criticalErrorsCount,
+        installedGames: laptop.installedGames,
+        startupItems: laptop.startupItems,
+        gpu: draft.gpu.trim(),
+        cpu: draft.cpu.trim(),
+        manualCheck: nextCheck,
+      },
+      settings,
+    );
 
     const cleanGoogleUrl = draft.googleRemoteUrl.trim();
     const safeGoogleUrl = /^https?:\/\//i.test(cleanGoogleUrl) ? cleanGoogleUrl : '';
@@ -213,7 +244,6 @@ export function LaptopDetailPage({
       ssdFreeGb: ssdFreeNum,
       batteryWearPct: wearNum,
       batteryCycles: cyclesNum,
-      rustdeskId: draft.rustdeskId.trim(),
       googleRemoteUrl: safeGoogleUrl,
       identifyingMarks: draft.identifyingMarks.trim(),
       chassisType: draft.chassisType,
@@ -240,21 +270,24 @@ export function LaptopDetailPage({
       [key]: !laptop.manualCheck[key],
       notes: draft.notes,
     };
-    const evalRes = evaluateHealthAndAdvice({
-      ramGb: laptop.ramGb,
-      ssdFreeGb: laptop.ssdFreeGb,
-      batteryWearPct: laptop.batteryWearPct,
-      powerOnline: laptop.powerOnline,
-      smartWarning: laptop.smartWarning,
-      defenderStatus: laptop.defenderStatus,
-      unsecuredAccount: laptop.unsecuredAccount,
-      criticalErrorsCount: laptop.criticalErrorsCount,
-      installedGames: laptop.installedGames,
-      startupItems: laptop.startupItems,
-      gpu: laptop.gpu,
-      cpu: laptop.cpu,
-      manualCheck: nextCheck,
-    });
+    const evalRes = evaluateHealthAndAdvice(
+      {
+        ramGb: laptop.ramGb,
+        ssdFreeGb: laptop.ssdFreeGb,
+        batteryWearPct: laptop.batteryWearPct,
+        powerOnline: laptop.powerOnline,
+        smartWarning: laptop.smartWarning,
+        defenderStatus: laptop.defenderStatus,
+        unsecuredAccount: laptop.unsecuredAccount,
+        criticalErrorsCount: laptop.criticalErrorsCount,
+        installedGames: laptop.installedGames,
+        startupItems: laptop.startupItems,
+        gpu: laptop.gpu,
+        cpu: laptop.cpu,
+        manualCheck: nextCheck,
+      },
+      settings,
+    );
     await onSave(laptop.id, {
       manualCheck: nextCheck,
       autoHealthStatus: evalRes.autoHealthStatus,
@@ -332,6 +365,7 @@ export function LaptopDetailPage({
   const laptopCommands = commands.filter((c) => c.laptopId === laptop.id);
   const lastSeenMs = laptop.lastSeenAtIso ? Date.now() - new Date(laptop.lastSeenAtIso).getTime() : Infinity;
   const isRecentlyOnline = laptop.agentConnected && lastSeenMs < 15 * 60 * 1000;
+  const breakdown = buildLaptopDiagnosticsBreakdown(laptop, settings);
 
   const statusTone =
     laptop.healthStatus === 'green'
@@ -341,6 +375,12 @@ export function LaptopDetailPage({
         : 'text-[#DC2626]';
   const StatusIcon =
     laptop.healthStatus === 'green' ? CheckCircle2 : laptop.healthStatus === 'yellow' ? AlertTriangle : XCircle;
+  const fixHeadline =
+    breakdown.overallFixMode === 'master'
+      ? 'Вердикт: нужен осмотр или ремонт у мастера'
+      : breakdown.overallFixMode === 'self'
+        ? 'Вердикт: нести в ремонт не нужно — мелкие замечания исправимы самим'
+        : 'Вердикт: всё работает отлично, готов к урокам';
 
   return (
     <div className="space-y-6 animate-fade-up print-only-panel">
@@ -363,6 +403,16 @@ export function LaptopDetailPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenActivity && (
+            <button
+              type="button"
+              onClick={() => onOpenActivity(laptop.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-xl hover:bg-[#F8FAFC] whitespace-nowrap"
+            >
+              <Activity className="w-3.5 h-3.5 text-[#2563EB]" />
+              Активность
+            </button>
+          )}
           <button
             type="button"
             onClick={handleCopyManager}
@@ -490,7 +540,7 @@ export function LaptopDetailPage({
             </div>
           </div>
 
-          {/* Right: Title, Verdict, Manual Statuses & RustDesk */}
+          {/* Right: Title, Verdict, Manual Statuses & Google Remote Desktop */}
           <div className="lg:col-span-7 flex flex-col justify-between space-y-5">
             <div className="space-y-4">
               {/* Quiet metadata line */}
@@ -675,6 +725,20 @@ export function LaptopDetailPage({
                   {viewMode === 'simple' ? laptop.summaryShort : laptop.summaryMaster}
                 </p>
 
+                {viewMode === 'simple' && (
+                  <div
+                    className={`text-xs font-semibold ${
+                      breakdown.overallFixMode === 'master'
+                        ? 'text-[#DC2626]'
+                        : breakdown.overallFixMode === 'self'
+                          ? 'text-[#D97706]'
+                          : 'text-[#16A34A]'
+                    }`}
+                  >
+                    {fixHeadline}
+                  </div>
+                )}
+
                 {viewMode === 'simple' && laptop.actionsForCoord.length > 0 && (
                   <div className="text-xs text-[#475569]">
                     <span className="font-semibold text-[#111827]">Что сделать самим: </span>
@@ -690,10 +754,10 @@ export function LaptopDetailPage({
               </div>
             </div>
 
-            {/* Remote Access Primary Action Bar (Google Remote Desktop + optional RustDesk) */}
+            {/* Remote Access & On-demand Diagnostic Action Bar */}
             <div className="pt-4 border-t border-[#F1F5F9] flex flex-wrap items-center justify-between gap-3 no-print">
               <div className="min-w-0">
-                <div className="text-xs text-[#64748B]">Удалённое подключение к экрану</div>
+                <div className="text-xs text-[#64748B]">Удалённое подключение и свежая проверка</div>
                 <div className="text-xs font-medium text-[#111827] mt-0.5 truncate">
                   {laptop.googleRemoteUrl
                     ? 'Прямая ссылка на экран в Google сохранена'
@@ -701,6 +765,20 @@ export function LaptopDetailPage({
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={runningCmd !== null || !laptop.hostname}
+                  onClick={() => handleCommand('collect_report_now')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-xl hover:bg-[#F8FAFC] disabled:opacity-50 whitespace-nowrap"
+                  title={
+                    laptop.hostname
+                      ? 'Поставит агенту задачу заново проверить железо, батарею и ошибки (после синхронизации папки)'
+                      : 'Сначала привяжите имя ПК (примите первый отчёт от агента)'
+                  }
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${runningCmd === 'collect_report_now' ? 'animate-spin' : ''}`} />
+                  {runningCmd === 'collect_report_now' ? 'Запрашиваем...' : 'Запросить свежий отчёт'}
+                </button>
                 <a
                   href={
                     laptop.googleRemoteUrl && /^https?:\/\//i.test(laptop.googleRemoteUrl)
@@ -714,15 +792,6 @@ export function LaptopDetailPage({
                   <ExternalLink className="w-3.5 h-3.5" />
                   {laptop.googleRemoteUrl ? 'Открыть экран (Google)' : 'Экраны Google'}
                 </a>
-                {laptop.rustdeskId && (
-                  <a
-                    href={`rustdesk://${laptop.rustdeskId.replace(/\s+/g, '')}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-xl hover:bg-[#F8FAFC] whitespace-nowrap"
-                    title="Запасной способ через RustDesk"
-                  >
-                    RustDesk: {laptop.rustdeskId}
-                  </a>
-                )}
               </div>
             </div>
           </div>
@@ -741,7 +810,7 @@ export function LaptopDetailPage({
           <div className="text-xs text-[#64748B]">Свободно на SSD</div>
           <div
             className={`text-2xl font-mono font-semibold tabular-nums mt-1 ${
-              laptop.ssdFreeGb > 0 && laptop.ssdFreeGb < 25 ? 'text-[#D97706]' : 'text-[#111827]'
+              laptop.ssdFreeGb > 0 && laptop.ssdFreeGb < (settings?.diskWarnGb ?? 25) ? 'text-[#D97706]' : 'text-[#111827]'
             }`}
           >
             {laptop.ssdFreeGb || '—'} ГБ
@@ -758,7 +827,7 @@ export function LaptopDetailPage({
             className={`text-2xl font-mono font-semibold tabular-nums mt-1 ${
               laptop.batteryWearPct >= 55
                 ? 'text-[#DC2626]'
-                : laptop.batteryWearPct >= 25
+                : laptop.batteryWearPct >= (settings?.batteryWarnPct ?? 25)
                   ? 'text-[#D97706]'
                   : 'text-[#16A34A]'
             }`}
@@ -775,6 +844,133 @@ export function LaptopDetailPage({
             {laptop.powerOnline ? 'От сети' : 'От батареи'}
           </div>
           <div className="text-xs text-[#64748B] mt-0.5 truncate">{laptop.defenderStatus || 'Не проверено'}</div>
+        </div>
+      </div>
+
+      {/* Node-by-Node Human-Readable Diagnostics Breakdown */}
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-[#111827]">Что работает, а что требует внимания</h3>
+            <p className="text-xs text-[#64748B] mt-0.5">
+              Понятная расшифровка состояния по каждому узлу: где можно поправить самим, а где нужен мастер.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs shrink-0">
+            {laptop.lastReportAtIso && (
+              <span className="text-[#64748B] font-mono tabular-nums">
+                Отчёт от {new Date(laptop.lastReportAtIso).toLocaleString('ru-RU')}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={runningCmd !== null || !laptop.hostname}
+              onClick={() => handleCommand('collect_report_now')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg disabled:opacity-50 whitespace-nowrap no-print"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${runningCmd === 'collect_report_now' ? 'animate-spin' : ''}`} />
+              Обновить отчёт
+            </button>
+          </div>
+        </div>
+
+        <div className="divide-y divide-[#F1F5F9]">
+          {breakdown.allNodes.map((node) => {
+            const NodeIcon = NODE_ICONS[node.key];
+            const nodeTone =
+              node.status === 'ok'
+                ? 'text-[#16A34A]'
+                : node.status === 'warn'
+                  ? 'text-[#D97706]'
+                  : 'text-[#DC2626]';
+            const statusText =
+              node.status === 'ok' ? 'Норма' : node.status === 'warn' ? 'Внимание' : 'Нужен ремонт';
+            const fixLabel =
+              node.fixMode === 'master'
+                ? 'Нужен мастер'
+                : node.fixMode === 'self'
+                  ? 'Исправимо самим'
+                  : 'Всё в порядке';
+
+            return (
+              <div key={node.key} className="px-6 py-4 space-y-2.5">
+                <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <NodeIcon className={`w-5 h-5 shrink-0 mt-0.5 ${nodeTone}`} />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span className="text-sm font-semibold text-[#111827]">{node.title}</span>
+                        <span className={`text-xs font-medium ${nodeTone}`}>{statusText}</span>
+                        <span className="text-xs font-mono text-[#64748B] tabular-nums">{node.shortBadge}</span>
+                      </div>
+                      <p className="text-sm text-[#334155] leading-relaxed">{node.humanSummary}</p>
+                      <p className="text-xs text-[#475569]">
+                        <span className={`font-semibold ${nodeTone}`}>{fixLabel}:</span> {node.advice}
+                      </p>
+                    </div>
+                  </div>
+
+                  {node.recommendedCommand && (
+                    <button
+                      type="button"
+                      disabled={runningCmd !== null || !laptop.hostname}
+                      onClick={() => handleCommand(node.recommendedCommand!)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#F8FAFC] border border-[#E5E7EB] hover:border-[#2563EB] text-[#111827] rounded-lg whitespace-nowrap shrink-0 self-start disabled:opacity-50 no-print"
+                    >
+                      {runningCmd === node.recommendedCommand ? 'Отправка...' : node.recommendedCommandLabel}
+                    </button>
+                  )}
+                </div>
+
+                {node.key === 'system' && breakdown.windowsErrors.length > 0 && (
+                  <div className="pl-8 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowWindowsErrors((v) => !v)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#2563EB] hover:underline no-print"
+                    >
+                      {showWindowsErrors ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                      {showWindowsErrors
+                        ? `Скрыть расшифровку сбоев Windows (${breakdown.windowsErrors.length})`
+                        : `Посмотреть расшифровку сбоев Windows (${breakdown.windowsErrors.length})`}
+                    </button>
+
+                    {showWindowsErrors && (
+                      <div className="mt-2.5 divide-y divide-[#E5E7EB] bg-[#F8FAFC] rounded-xl px-4">
+                        {breakdown.windowsErrors.map((err, idx) => (
+                          <div key={`${err.rawLine}_${idx}`} className="py-2.5 space-y-0.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-[#111827]">
+                                {err.titleRu}{' '}
+                                <span
+                                  className={`font-medium ${
+                                    err.canSelfFix ? 'text-[#D97706]' : 'text-[#DC2626]'
+                                  }`}
+                                >
+                                  · {err.canSelfFix ? 'обычно не поломка' : 'проверить если тормозит'}
+                                </span>
+                              </span>
+                              {err.timestamp && (
+                                <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
+                                  {err.timestamp}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#475569] leading-snug">{err.explanationRu}</p>
+                            <div className="text-[11px] font-mono text-[#94A3B8] truncate">{err.rawLine}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -944,14 +1140,6 @@ export function LaptopDetailPage({
                         value={draft.googleRemoteUrl}
                         onChange={(e) => setDraft((p) => ({ ...p, googleRemoteUrl: e.target.value }))}
                         placeholder="https://remotedesktop.google.com/access/session/..."
-                        className="w-full px-3 py-2 text-sm font-mono text-[#111827] border border-[#E5E7EB] rounded-lg"
-                      />
-                    </label>
-                    <label className="text-xs text-[#64748B] space-y-1">
-                      <span>RustDesk ID (необязательно)</span>
-                      <input
-                        value={draft.rustdeskId}
-                        onChange={(e) => setDraft((p) => ({ ...p, rustdeskId: e.target.value }))}
                         className="w-full px-3 py-2 text-sm font-mono text-[#111827] border border-[#E5E7EB] rounded-lg"
                       />
                     </label>

@@ -60,7 +60,6 @@ interface UploadAgentViewProps {
     code: string;
     existingLaptopId?: string;
     identifyingMarks: string;
-    rustdeskId: string;
     source: 'upload' | 'agent';
     activity?: PendingAgentReport['activity'];
     pendingReportId?: string;
@@ -72,7 +71,6 @@ interface UploadAgentViewProps {
     model: string;
     chassisType: ChassisType;
     identifyingMarks: string;
-    rustdeskId: string;
   }) => Promise<void>;
   onUpdateSettings: (updates: Partial<SchoolSettings>) => Promise<void>;
   onExportCsv: () => void;
@@ -118,12 +116,10 @@ export function UploadAgentView({
   const [targetUsage, setTargetUsage] = useState<UsageStatus>('active');
   const [targetCode, setTargetCode] = useState(() => getNextLaptopCode(laptops.map((l) => l.code)));
   const [targetMarks, setTargetMarks] = useState('');
-  const [targetRustdesk, setTargetRustdesk] = useState('');
   const [saving, setSaving] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [includeGoogleRemote, setIncludeGoogleRemote] = useState(false);
   const [includeScreenMonitor, setIncludeScreenMonitor] = useState(false);
-  const [includeRustdesk, setIncludeRustdesk] = useState(false);
   const canPickFolder = supportsDirectoryPicker();
 
   // Manual form
@@ -134,7 +130,6 @@ export function UploadAgentView({
   const [manualModel, setManualModel] = useState('');
   const [manualChassis, setManualChassis] = useState<ChassisType>('dark_office');
   const [manualMarks, setManualMarks] = useState('');
-  const [manualRustdesk, setManualRustdesk] = useState('');
 
   // Whitelist editor
   const [whitelistInput, setWhitelistInput] = useState('');
@@ -148,7 +143,6 @@ export function UploadAgentView({
     let nextBattery = batteryHtml;
     let nextReportName = reportFileName;
     let nextBatteryName = batteryFileName;
-    let jsonRustdesk = '';
 
     for (const file of Array.from(files)) {
       const buf = await file.arrayBuffer();
@@ -164,9 +158,6 @@ export function UploadAgentView({
             if (data.batteryHtml) {
               nextBattery = String(data.batteryHtml);
               nextBatteryName = `${file.name} (АКБ)`;
-            }
-            if (data.rustdeskId) {
-              jsonRustdesk = String(data.rustdeskId);
             }
             continue;
           }
@@ -197,9 +188,6 @@ export function UploadAgentView({
       setTargetLoc(dup.locationKey);
       setTargetUsage(dup.usageStatus);
       setTargetMarks(dup.identifyingMarks);
-      setTargetRustdesk(jsonRustdesk || dup.rustdeskId);
-    } else if (jsonRustdesk) {
-      setTargetRustdesk(jsonRustdesk);
     }
   };
 
@@ -223,7 +211,6 @@ export function UploadAgentView({
         code,
         existingLaptopId: updateExisting && matchingExisting ? matchingExisting.id : undefined,
         identifyingMarks: targetMarks.trim(),
-        rustdeskId: targetRustdesk.trim(),
         source: 'upload',
       });
       setParsedPreview(null);
@@ -232,7 +219,6 @@ export function UploadAgentView({
       setReportFileName('');
       setBatteryFileName('');
       setTargetMarks('');
-      setTargetRustdesk('');
       setTargetCode(getNextLaptopCode([...laptops.map((l) => l.code), code]));
     } finally {
       setSaving(false);
@@ -251,7 +237,6 @@ export function UploadAgentView({
         code: dup ? dup.code : getNextLaptopCode(laptops.map((l) => l.code)),
         existingLaptopId: dup?.id,
         identifyingMarks: dup?.identifyingMarks || '',
-        rustdeskId: item.rustdeskId || dup?.rustdeskId || '',
         source: 'agent',
         activity: item.activity,
         pendingReportId: item.id,
@@ -281,11 +266,9 @@ export function UploadAgentView({
         model: manualModel.trim() || 'Модель не указана',
         chassisType: manualChassis,
         identifyingMarks: manualMarks.trim(),
-        rustdeskId: manualRustdesk.trim(),
       });
       setManualModel('');
       setManualMarks('');
-      setManualRustdesk('');
       setManualOpen(false);
       setManualCode(getNextLaptopCode([...laptops.map((l) => l.code), code]));
     } finally {
@@ -548,7 +531,7 @@ export function UploadAgentView({
               </select>
             </label>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="text-xs text-[#64748B] space-y-1">
               <span>Модель</span>
               <input
@@ -565,15 +548,6 @@ export function UploadAgentView({
                 onChange={(e) => setManualMarks(e.target.value)}
                 className="w-full px-3 py-2 text-sm text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
                 placeholder="Белая изолента на зарядке, наклейка кота"
-              />
-            </label>
-            <label className="text-xs text-[#64748B] space-y-1">
-              <span>RustDesk ID (необязательно)</span>
-              <input
-                value={manualRustdesk}
-                onChange={(e) => setManualRustdesk(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
-                placeholder="Например, 418203914"
               />
             </label>
           </div>
@@ -816,8 +790,8 @@ export function UploadAgentView({
                     <div className="text-sm font-medium text-[#111827]">2. Фоновый агент для общей папки</div>
                     <div className="text-xs text-[#64748B]">
                       {includeScreenMonitor
-                        ? 'Каждую 1 минуту: статус, открытая программа, команды и скриншоты; полный отчёт — раз в 5 мин'
-                        : 'Каждую 1 минуту: онлайн-статус, открытая программа и быстрые команды; полный отчёт — раз в 5 мин (без срабатываний антивируса)'}
+                        ? 'Тихо работает в фоне (окно не мигает): полный отчёт о железе — 1 раз при включении Windows или по кнопке с сайта; программы, сайты и скриншоты — раз в минуту'
+                        : 'Тихо работает в фоне (окно не мигает): полный отчёт о железе — 1 раз при включении Windows или по кнопке с сайта; программы, сайты и команды — раз в минуту (безопасно для антивируса)'}
                     </div>
                   </div>
                   <button
@@ -827,7 +801,7 @@ export function UploadAgentView({
                         'KIBERone-Agent.ps1',
                         buildFolderAgentPs1(
                           syncFolderPath,
-                          includeRustdesk,
+                          false,
                           includeGoogleRemote,
                           includeScreenMonitor,
                         ),
@@ -869,17 +843,6 @@ export function UploadAgentView({
                       remotedesktop.google.com/access
                     </a>
                     .
-                  </span>
-                </label>
-                <label className="flex items-start gap-2.5 pt-2 border-t border-[#F1F5F9] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeRustdesk}
-                    onChange={(e) => setIncludeRustdesk(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-[#2563EB]"
-                  />
-                  <span className="text-xs text-[#64748B] leading-snug">
-                    Дополнительно установить RustDesk (если нужен как запасной вариант).
                   </span>
                 </label>
               </div>

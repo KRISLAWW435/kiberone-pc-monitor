@@ -48,7 +48,7 @@ export interface LaptopRecord {
   locationKey: LocationKey;
   usageStatus: UsageStatus;
   hostname: string;
-  rustdeskId: string;
+  rustdeskId?: string;
   googleRemoteUrl?: string;
   chassisType: ChassisType;
   customPhotos?: string[];
@@ -119,10 +119,14 @@ export interface ActivityLogRecord {
   laptopId: string;
   laptopCode: string;
   locationKey: LocationKey;
+  hostname?: string;
   date: string;
   appName: string;
+  windowTitle?: string;
   category: 'study' | 'browser' | 'game' | 'system';
   minutes: number;
+  startedAtIso?: string;
+  lastSeenAtIso?: string;
 }
 
 export interface SchoolSettings {
@@ -140,11 +144,19 @@ export interface SchoolSettings {
 export interface PendingAgentReport {
   id: string;
   hostname: string;
-  rustdeskId: string;
+  rustdeskId?: string;
   powerOnline: boolean;
   reportText: string;
   batteryHtml: string;
-  activity: Array<{ appName: string; category: string; minutes: number; date: string }>;
+  activity: Array<{
+    appName: string;
+    windowTitle?: string;
+    category: string;
+    minutes: number;
+    date: string;
+    startedAtIso?: string;
+    lastSeenAtIso?: string;
+  }>;
   receivedAtIso: string;
 }
 
