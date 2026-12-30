@@ -185,11 +185,36 @@ export function AddLaptopModal({
           {/* Core info */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="text-xs text-[#64748B] space-y-1">
-              <span>Номер в школе *</span>
+              <div className="flex items-center justify-between gap-2">
+                <span>Номер в школе *</span>
+                <span className="inline-flex items-center gap-1">
+                  {(['NB', 'P', 'M'] as const).map((pref) => (
+                    <button
+                      key={pref}
+                      type="button"
+                      onClick={() => {
+                        setCode(getNextLaptopCode(existingLaptops.map((l) => l.code), pref));
+                        if (pref === 'P') setLocationKey('pobeda');
+                        else if (pref === 'M') setLocationKey('mongora');
+                      }}
+                      title={
+                        pref === 'P'
+                          ? 'Номер для Победы (P-01, P-02…)'
+                          : pref === 'M'
+                            ? 'Номер для Монгоры (M-01, M-02…)'
+                            : 'Общий номер (NB-01, NB-02…)'
+                      }
+                      className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[#F3F4F6] hover:bg-blue-50 hover:text-[#2563EB] text-[#475569] transition-colors"
+                    >
+                      {pref}-
+                    </button>
+                  ))}
+                </span>
+              </div>
               <input
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                placeholder="NB-06"
+                placeholder="NB-06 или P-01"
                 className="w-full px-3 py-2 text-sm font-mono text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
               />
             </label>

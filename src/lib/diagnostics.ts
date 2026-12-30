@@ -904,13 +904,15 @@ export function buildLaptopDiagnosticsBreakdown(
   return { cardNodes, allNodes, windowsErrors, overallFixMode };
 }
 
-export function getNextLaptopCode(existingCodes: string[]): string {
+export function getNextLaptopCode(existingCodes: string[], prefix = 'NB'): string {
+  const safePrefix = prefix.replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'NB';
+  const re = new RegExp(`^${safePrefix}-(\\d+)`, 'i');
   let maxNum = 0;
   for (const c of existingCodes) {
-    const m = c.match(/NB-(\d+)/i);
+    const m = c.match(re);
     if (m) maxNum = Math.max(maxNum, Number(m[1]));
   }
-  return `NB-${String(maxNum + 1).padStart(2, '0')}`;
+  return `${safePrefix}-${String(maxNum + 1).padStart(2, '0')}`;
 }
 
 const SOFTWARE_NOISE_PATTERNS = [

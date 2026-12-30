@@ -21,6 +21,8 @@ export interface PersistedState {
   settings: SchoolSettings;
   syncFolderPath: string;
   updatedAtIso: string;
+  revision?: number;
+  deletedLaptopIds?: string[];
 }
 
 export function createDefaultLocations(): SchoolLocation[] {
@@ -79,6 +81,10 @@ export function loadLocalState(): PersistedState {
           ? parsed.syncFolderPath
           : 'G:\\Мой диск\\KIBERone_Sync',
         updatedAtIso: typeof parsed.updatedAtIso === 'string' ? parsed.updatedAtIso : new Date().toISOString(),
+        revision: typeof parsed.revision === 'number' && Number.isFinite(parsed.revision) ? parsed.revision : 0,
+        deletedLaptopIds: Array.isArray(parsed.deletedLaptopIds)
+          ? Array.from(new Set(parsed.deletedLaptopIds.map(String).filter(Boolean))).slice(-500)
+          : [],
       };
     }
   } catch {
@@ -93,14 +99,20 @@ export function loadLocalState(): PersistedState {
     settings: createDefaultSettings(),
     syncFolderPath: 'G:\\Мой диск\\KIBERone_Sync',
     updatedAtIso: new Date().toISOString(),
+    revision: 0,
+    deletedLaptopIds: [],
   };
 }
 
-export function saveLocalState(state: PersistedState): void {
+export function saveLocalState(state: PersistedState): { ok: boolean; quotaExceeded?: boolean } {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota errors cleanly
+    return { ok: true };
+  } catch (err) {
+    const quotaExceeded =
+      err instanceof DOMException &&
+      (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+    return { ok: false, quotaExceeded };
   }
 }
 
@@ -216,6 +228,7 @@ export async function pickSyncFolder(): Promise<FolderHandleLike> {
 export async function writeCommandToFolder(
   root: FolderHandleLike,
   command: AgentCommandRecord,
+  locationLabel?: string,
 ): Promise<void> {
   const cmdDir = await root.getDirectoryHandle('commands', { create: true });
   const fileName = `${(command.hostname || 'PC').replace(/[^a-zA-Z0-9_\-]/g, '_')}_${command.id}.json`;
@@ -226,11 +239,57 @@ export async function writeCommandToFolder(
       commandId: command.id,
       hostname: command.hostname,
       laptopCode: command.laptopCode,
+      locationLabel: locationLabel || '',
       commandType: command.commandType,
       createdAtIso: new Date().toISOString(),
     }),
   );
   await w.close();
+}
+
+export async function removeCommandsFromFolder(
+  root: FolderHandleLike,
+  commandIds: string[],
+): Promise<number> {
+  if (commandIds.length === 0) return 0;
+  const targetIds = new Set(commandIds);
+  let removed = 0;
+  try {
+    const cmdDir = await root.getDirectoryHandle('commands', { create: false });
+    const toDelete: string[] = [];
+    for await (const entry of cmdDir.values()) {
+      if (entry.kind !== 'file' || !entry.name.toLowerCase().endsWith('.json')) continue;
+      let matched = false;
+      for (const id of targetIds) {
+        if (entry.name.endsWith(`_${id}.json`)) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched && entry.getFile) {
+        try {
+          const data = JSON.parse(await (await entry.getFile()).text());
+          if (data?.commandId && targetIds.has(String(data.commandId))) {
+            matched = true;
+          }
+        } catch {
+          // Ignore malformed or locked file
+        }
+      }
+      if (matched) toDelete.push(entry.name);
+    }
+    for (const name of toDelete) {
+      try {
+        await cmdDir.removeEntry(name);
+        removed += 1;
+      } catch {
+        // Ignore locked file
+      }
+    }
+  } catch {
+    // commands folder may be absent
+  }
+  return removed;
 }
 
 export async function saveDbSnapshotToFolder(root: FolderHandleLike, state: PersistedState): Promise<void> {
@@ -291,9 +350,12 @@ export async function readSyncFolder(root: FolderHandleLike): Promise<FolderSync
           const text = await (await entry.getFile()).text();
           const data = JSON.parse(text);
           if (data?.hostname && data?.reportText) {
+            const loc =
+              data.locationKey === 'mongora' ? 'mongora' : data.locationKey === 'pobeda' ? 'pobeda' : undefined;
             incomingReports.push({
               id: String(data.id || `rep_${entry.name}`),
               hostname: String(data.hostname),
+              locationKey: loc,
               rustdeskId: String(data.rustdeskId || ''),
               powerOnline: Boolean(data.powerOnline ?? true),
               reportText: String(data.reportText || ''),

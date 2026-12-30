@@ -63,9 +63,12 @@ interface LaptopDetailPageProps {
   whitelistApps: string[];
   settings?: Pick<SchoolSettings, 'batteryWarnPct' | 'diskWarnGb'>;
   onBack: () => void;
+  onOpenLaptop?: (laptopId: string) => void;
   onSave: (laptopId: string, patch: Partial<LaptopRecord>) => Promise<void>;
   onMoveToTrash: (laptopId: string) => Promise<void>;
   onQueueCommand: (laptop: LaptopRecord, type: CommandType) => Promise<void>;
+  onCancelCommand?: (commandId: string) => Promise<void>;
+  onClearCommands?: (opts: { laptopId?: string; mode: 'pending' | 'finished' | 'all' }) => Promise<void>;
   onOpenActivity?: (laptopId: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
@@ -99,9 +102,12 @@ export function LaptopDetailPage({
   whitelistApps,
   settings,
   onBack,
+  onOpenLaptop,
   onSave,
   onMoveToTrash,
   onQueueCommand,
+  onCancelCommand,
+  onClearCommands,
   onOpenActivity,
   onNotify,
 }: LaptopDetailPageProps) {
@@ -207,6 +213,25 @@ export function LaptopDetailPage({
       return;
     }
 
+    const cleanedHost = draft.hostname.trim();
+    const prevHostUpper = (laptop.hostname || '').trim().toUpperCase();
+    const nextHostUpper = cleanedHost.toUpperCase();
+    if (cleanedHost && nextHostUpper !== prevHostUpper) {
+      const dupHost = allLaptops.find(
+        (l) =>
+          !l.deletedAtIso &&
+          l.id !== laptop.id &&
+          (l.hostname || '').trim().toUpperCase() === nextHostUpper,
+      );
+      if (dupHost) {
+        onNotify(
+          `Имя ПК «${cleanedHost}» уже используется в карточке ${dupHost.code}. Укажите другое имя или сначала исправьте ту карточку.`,
+          'error',
+        );
+        return;
+      }
+    }
+
     const ramNum = Math.max(0, Number(draft.ramGb) || 0);
     const diskTotalNum = Math.max(0, Number(draft.diskTotalGb) || 0);
     const ssdFreeNum = Math.max(0, Number(draft.ssdFreeGb) || 0);
@@ -243,7 +268,7 @@ export function LaptopDetailPage({
     await onSave(laptop.id, {
       code: cleanedCode,
       model: draft.model.trim() || 'Модель не указана',
-      hostname: draft.hostname.trim(),
+      hostname: cleanedHost,
       os: draft.os.trim(),
       cpu: draft.cpu.trim(),
       gpu: draft.gpu.trim(),
@@ -350,6 +375,28 @@ export function LaptopDetailPage({
   };
 
   const laptopCommands = commands.filter((c) => c.laptopId === laptop.id);
+  const pendingLaptopCmdsCount = laptopCommands.filter(
+    (c) => c.status === 'queued' || c.status === 'sent',
+  ).length;
+  const finishedLaptopCmdsCount = laptopCommands.length - pendingLaptopCmdsCount;
+  const normalizedHost = (laptop.hostname || '').trim().toUpperCase();
+  const duplicateHostLaptops = normalizedHost
+    ? allLaptops.filter(
+        (l) =>
+          !l.deletedAtIso &&
+          l.id !== laptop.id &&
+          (l.hostname || '').trim().toUpperCase() === normalizedHost,
+      )
+    : [];
+  const draftHostUpper = draft.hostname.trim().toUpperCase();
+  const draftHostConflict = draftHostUpper
+    ? allLaptops.find(
+        (l) =>
+          !l.deletedAtIso &&
+          l.id !== laptop.id &&
+          (l.hostname || '').trim().toUpperCase() === draftHostUpper,
+      )
+    : undefined;
   const lastSeenMs = laptop.lastSeenAtIso ? Date.now() - new Date(laptop.lastSeenAtIso).getTime() : Infinity;
   const isRecentlyOnline = laptop.agentConnected && lastSeenMs < 15 * 60 * 1000;
   const breakdown = buildLaptopDiagnosticsBreakdown(laptop, settings);
@@ -575,6 +622,34 @@ export function LaptopDetailPage({
                   Редактировать
                 </button>
               </div>
+
+              {duplicateHostLaptops.length > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1 no-print">
+                  <div className="flex items-start gap-2 font-semibold">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      Обнаружен дубль имени компьютера (COMPUTERNAME):{' '}
+                      <span className="font-mono">{laptop.hostname}</span>
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-amber-900 pl-6 leading-relaxed">
+                    Такое же имя уже указано у{' '}
+                    {duplicateHostLaptops.map((dup, idx) => (
+                      <span key={dup.id}>
+                        {idx > 0 ? ', ' : ''}
+                        <button
+                          type="button"
+                          onClick={() => onOpenLaptop?.(dup.id)}
+                          className="font-mono font-semibold text-[#2563EB] hover:underline"
+                        >
+                          {dup.code} ({LOCATION_LABELS[dup.locationKey]})
+                        </button>
+                      </span>
+                    ))}
+                    . Исправьте имя или удалите лишнюю карточку, чтобы отчёты не путались.
+                  </p>
+                </div>
+              )}
 
               {/* Store-style Variant / Status Selectors */}
               <div className="pt-4 border-t border-[#F1F5F9] space-y-3.5 no-print">
@@ -1157,8 +1232,15 @@ export function LaptopDetailPage({
                       <input
                         value={draft.hostname}
                         onChange={(e) => setDraft((p) => ({ ...p, hostname: e.target.value }))}
-                        className="w-full px-3 py-2 text-sm font-mono text-[#111827] border border-[#E5E7EB] rounded-lg"
+                        className={`w-full px-3 py-2 text-sm font-mono text-[#111827] border rounded-lg ${
+                          draftHostConflict ? 'border-amber-400 bg-amber-50/40' : 'border-[#E5E7EB]'
+                        }`}
                       />
+                      {draftHostConflict && (
+                        <span className="block text-[11px] text-amber-800">
+                          Совпадает с {draftHostConflict.code} ({LOCATION_LABELS[draftHostConflict.locationKey]})
+                        </span>
+                      )}
                     </label>
                     <label className="text-xs text-[#64748B] space-y-1">
                       <span>Процессор</span>
@@ -1523,10 +1605,39 @@ export function LaptopDetailPage({
 
               {laptopCommands.length > 0 && (
                 <div>
-                  <h4 className="text-sm font-semibold text-[#111827] mb-2">Очередь и журнал команд</h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <h4 className="text-sm font-semibold text-[#111827]">
+                      Очередь и журнал команд ({laptopCommands.length})
+                    </h4>
+                    {onClearCommands && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {pendingLaptopCmdsCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onClearCommands({ laptopId: laptop.id, mode: 'pending' })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-amber-50 border border-amber-200 text-amber-900 rounded-lg hover:bg-amber-100 whitespace-nowrap"
+                          >
+                            <X className="w-3 h-3" />
+                            Очистить зависшие ({pendingLaptopCmdsCount})
+                          </button>
+                        )}
+                        {finishedLaptopCmdsCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onClearCommands({ laptopId: laptop.id, mode: 'finished' })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-white border border-[#E5E7EB] text-[#475569] rounded-lg hover:bg-[#F8FAFC] whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Очистить историю ({finishedLaptopCmdsCount})
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <div className="divide-y divide-[#E5E7EB] border border-[#E5E7EB] rounded-xl overflow-hidden text-xs">
-                    {laptopCommands.slice(0, 10).map((c) => {
+                    {laptopCommands.slice(0, 15).map((c) => {
                       const meta = SAFE_COMMANDS_META.find((m) => m.type === c.commandType);
+                      const isPending = c.status === 'queued' || c.status === 'sent';
                       const statusLabel =
                         c.status === 'queued'
                           ? 'Ждёт включения'
@@ -1543,9 +1654,20 @@ export function LaptopDetailPage({
                             : 'text-[#2563EB]';
                       return (
                         <div key={c.id} className="px-4 py-3 bg-white">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-medium text-[#111827]">{meta?.label || c.commandType}</span>
-                            <span className={`font-medium ${statusCls}`}>{statusLabel}</span>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <span className={`font-medium ${statusCls}`}>{statusLabel}</span>
+                              {isPending && onCancelCommand && (
+                                <button
+                                  type="button"
+                                  onClick={() => onCancelCommand(c.id)}
+                                  className="px-2 py-0.5 text-[11px] font-medium text-[#DC2626] bg-red-50 hover:bg-red-100 border border-red-200 rounded-md whitespace-nowrap"
+                                >
+                                  Отменить
+                                </button>
+                              )}
+                            </div>
                           </div>
                           {c.resultMessage && <p className="text-[#64748B] mt-1">{c.resultMessage}</p>}
                         </div>

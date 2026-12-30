@@ -179,9 +179,33 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
+    function isValidLauncherConfig(l) {
+      return l is map
+        && l.keys().hasAll([
+          'lessonTitle', 'displayMode', 'browserMode', 'mentorPin',
+          'restartBrowsersOnApply', 'apps', 'folders', 'sites'
+        ])
+        && l.keys().hasOnly([
+          'lessonTitle', 'displayMode', 'browserMode', 'mentorPin',
+          'restartBrowsersOnApply', 'allowStudentCustomization', 'syncRealDesktop',
+          'theme', 'apps', 'folders', 'sites'
+        ])
+        && isShortString(l.lessonTitle, 120)
+        && (l.displayMode == 'lock' || l.displayMode == 'clean')
+        && (l.browserMode == 'whitelist' || l.browserMode == 'none')
+        && isShortString(l.mentorPin, 20)
+        && l.restartBrowsersOnApply is bool
+        && (!('allowStudentCustomization' in l) || l.allowStudentCustomization is bool)
+        && (!('syncRealDesktop' in l) || l.syncRealDesktop is bool)
+        && (!('theme' in l) || (l.theme is map && l.theme.size() <= 20))
+        && l.apps is list && l.apps.size() <= 50
+        && l.folders is list && l.folders.size() <= 30
+        && l.sites is list && l.sites.size() <= 50;
+    }
+
     function isValidSettings(d) {
       return d.keys().hasAll(['ownerId', 'agentToken', 'autoCleanTemp', 'autoDefenderScan', 'autoRefreshOnConnect', 'batteryWarnPct', 'diskWarnGb', 'whitelistApps', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['ownerId', 'agentToken', 'autoCleanTemp', 'autoDefenderScan', 'autoRefreshOnConnect', 'batteryWarnPct', 'diskWarnGb', 'whitelistApps', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ownerId', 'agentToken', 'autoCleanTemp', 'autoDefenderScan', 'autoRefreshOnConnect', 'batteryWarnPct', 'diskWarnGb', 'whitelistApps', 'launcher', 'createdAt', 'updatedAt'])
         && isValidId(d.ownerId)
         && d.agentToken is string && d.agentToken.size() >= 8 && d.agentToken.size() <= 128
         && d.autoCleanTemp is bool
@@ -190,6 +214,7 @@ service cloud.firestore {
         && d.batteryWarnPct is int && d.batteryWarnPct >= 5 && d.batteryWarnPct <= 80
         && d.diskWarnGb is int && d.diskWarnGb >= 5 && d.diskWarnGb <= 200
         && isBoundedStringList(d.whitelistApps, 20)
+        && (!('launcher' in d) || isValidLauncherConfig(d.launcher))
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -354,7 +379,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'agentToken', 'autoCleanTemp', 'autoDefenderScan', 'autoRefreshOnConnect',
-          'batteryWarnPct', 'diskWarnGb', 'whitelistApps', 'updatedAt'
+          'batteryWarnPct', 'diskWarnGb', 'whitelistApps', 'launcher', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(settingsId);
     }

@@ -283,6 +283,7 @@ export const DEFAULT_LAUNCHER_CONFIG: LauncherConfig = {
 export interface PendingAgentReport {
   id: string;
   hostname: string;
+  locationKey?: LocationKey;
   rustdeskId?: string;
   powerOnline: boolean;
   reportText: string;

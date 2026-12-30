@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Search,
   Smartphone,
   X,
 } from 'lucide-react';
@@ -129,6 +130,8 @@ export function MonitoringView({
     canConnectFolder ?? (typeof window !== 'undefined' && 'showDirectoryPicker' in window);
   const [locFilter, setLocFilter] = useState<'all' | LocationKey>('all');
   const [onlyWithScreens, setOnlyWithScreens] = useState(false);
+  const [onlyOnlineNow, setOnlyOnlineNow] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [cols, setCols] = useState<2 | 3 | 4>(3);
   const [expandedLaptopId, setExpandedLaptopId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -236,13 +239,31 @@ export function MonitoringView({
       }
     }
 
-    return list.sort((a, b) => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = list.filter(({ laptop, frame }) => {
+      if (onlyOnlineNow && (!frame || formatFreshness(frame.capturedAtIso, nowMs).tone !== 'live')) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        laptop.code,
+        laptop.hostname,
+        laptop.model,
+        frame?.activeApp || '',
+        frame?.activeWindowTitle || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+
+    return filtered.sort((a, b) => {
       const aHas = a.frame ? 1 : 0;
       const bHas = b.frame ? 1 : 0;
       if (aHas !== bHas) return bHas - aHas;
       return a.laptop.code.localeCompare(b.laptop.code, 'ru', { numeric: true });
     });
-  }, [laptops, screens, locFilter, onlyWithScreens]);
+  }, [laptops, screens, locFilter, onlyWithScreens, onlyOnlineNow, searchQuery, nowMs]);
 
   const liveCount = useMemo(
     () => items.filter((item) => item.frame && formatFreshness(item.frame.capturedAtIso, nowMs).tone === 'live').length,
@@ -362,9 +383,21 @@ export function MonitoringView({
           </div>
         </div>
 
-        {/* Filters & grid density */}
+        {/* Search, Filters & grid density */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#F1F5F9]">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+            <div className="relative flex-1 min-w-[180px] sm:max-w-[260px]">
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Поиск по номеру, ПК, программе…"
+                aria-label="Поиск ноутбуков в мониторинге"
+                className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl text-[#111827] focus:outline-none focus:border-[#2563EB] focus:bg-white"
+              />
+            </div>
+
             <select
               aria-label="Локация мониторинга"
               value={locFilter}
@@ -376,7 +409,17 @@ export function MonitoringView({
               <option value="mongora">Монгора</option>
             </select>
 
-            <label className="inline-flex items-center gap-2 px-3 py-1.5 text-xs text-[#475569] bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#111827] bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl cursor-pointer whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={onlyOnlineNow}
+                onChange={(e) => setOnlyOnlineNow(e.target.checked)}
+                className="accent-[#16A34A]"
+              />
+              Только в сети
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#475569] bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl cursor-pointer whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={onlyWithScreens}
@@ -462,17 +505,38 @@ export function MonitoringView({
       {items.length === 0 ? (
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center space-y-3">
           <Monitor className="w-8 h-8 text-[#94A3B8] mx-auto" />
-          <div className="text-sm font-semibold text-[#111827]">Пока нет ноутбуков для отображения</div>
+          <div className="text-sm font-semibold text-[#111827]">
+            {laptops.length > 0 && (onlyOnlineNow || onlyWithScreens || searchQuery.trim() || locFilter !== 'all')
+              ? 'По выбранным фильтрам ничего не найдено'
+              : 'Пока нет ноутбуков для отображения'}
+          </div>
           <p className="text-xs text-[#64748B] max-w-md mx-auto">
-            Добавьте ноутбуки или скачайте обновлённого агента (с галочкой снимков экрана) в разделе «Агент и отчёты».
+            {laptops.length > 0 && (onlyOnlineNow || onlyWithScreens || searchQuery.trim() || locFilter !== 'all')
+              ? 'Попробуйте сбросить поиск или отключить фильтр «Только в сети».'
+              : 'Добавьте ноутбуки или скачайте обновлённого агента (с галочкой снимков экрана) в разделе «Агент и отчёты».'}
           </p>
-          <button
-            type="button"
-            onClick={onGoToAgent}
-            className="px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8]"
-          >
-            Перейти к настройке агента
-          </button>
+          {laptops.length > 0 && (onlyOnlineNow || onlyWithScreens || searchQuery.trim() || locFilter !== 'all') ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setOnlyOnlineNow(false);
+                setOnlyWithScreens(false);
+                setLocFilter('all');
+              }}
+              className="px-4 py-2 text-xs font-medium bg-[#F3F4F6] text-[#111827] rounded-xl hover:bg-[#E5E7EB]"
+            >
+              Сбросить фильтры
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onGoToAgent}
+              className="px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8]"
+            >
+              Перейти к настройке агента
+            </button>
+          )}
         </div>
       ) : (
         <div className={`grid ${gridClass} gap-4 items-stretch`}>
@@ -631,109 +695,111 @@ export function MonitoringView({
       {expandedItem &&
         createPortal(
           <div className="fixed inset-0 z-[100] flex flex-col bg-[#020617] text-white">
-            {/* Modal Top Bar */}
-            <div className="px-4 sm:px-6 py-3 bg-slate-900/95 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                  <span className="font-mono text-base font-bold">{expandedItem.laptop.code}</span>
-                  {!expandedItem.isUnregistered && (
-                    <span className="text-xs text-slate-400">
-                      {LOCATION_LABELS[expandedItem.laptop.locationKey]}
-                    </span>
-                  )}
-                  <span className="text-xs font-mono text-slate-400 tabular-nums">
-                    · {formatFreshness(expandedItem.frame?.capturedAtIso || '', nowMs).label}
+            {/* Compact Top Bar (single row on phone) */}
+            <div className="px-3 sm:px-6 py-2.5 sm:py-3 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0 flex-1 flex items-center gap-2 sm:gap-2.5">
+                <span className="font-mono text-sm sm:text-base font-bold shrink-0">{expandedItem.laptop.code}</span>
+                {!expandedItem.isUnregistered && (
+                  <span className="hidden sm:inline text-xs text-slate-400 shrink-0">
+                    {LOCATION_LABELS[expandedItem.laptop.locationKey]}
                   </span>
-                  {expandedItem.frame && (() => {
-                    const desc = describeActiveWindow(
-                      expandedItem.frame.activeApp,
-                      expandedItem.frame.activeWindowTitle,
-                    );
-                    return desc.primary ? (
-                      <span className="text-xs text-slate-200 truncate max-w-xl">
-                        · Открыто: <span className="font-medium text-white">{desc.primary}</span>
-                      </span>
-                    ) : null;
-                  })()}
-                </div>
+                )}
+                <span className="text-[11px] sm:text-xs font-mono text-slate-400 tabular-nums truncate">
+                  · {formatFreshness(expandedItem.frame?.capturedAtIso || '', nowMs).label}
+                </span>
+                {expandedItem.frame && (() => {
+                  const desc = describeActiveWindow(
+                    expandedItem.frame.activeApp,
+                    expandedItem.frame.activeWindowTitle,
+                  );
+                  return desc.primary ? (
+                    <span className="hidden lg:inline text-xs text-slate-200 truncate max-w-md">
+                      · Открыто: <span className="font-medium text-white">{desc.primary}</span>
+                    </span>
+                  ) : null;
+                })()}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {items.length > 1 && (
-                  <div className="inline-flex items-center gap-1 mr-1">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {/* Desktop inline controls */}
+                <div className="hidden sm:flex items-center gap-2">
+                  {items.length > 1 && (
+                    <div className="inline-flex items-center gap-1 mr-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const prev = items[(expandedIndex - 1 + items.length) % items.length];
+                          setExpandedLaptopId(prev.laptop.id);
+                        }}
+                        className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                        title="Предыдущий ноутбук (←)"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <span className="text-xs font-mono text-slate-400 px-1 tabular-nums">
+                        {expandedIndex + 1}/{items.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = items[(expandedIndex + 1) % items.length];
+                          setExpandedLaptopId(next.laptop.id);
+                        }}
+                        className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                        title="Следующий ноутбук (→)"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  {connectedFolderName && (
+                    <button
+                      type="button"
+                      onClick={onRefreshScreens}
+                      disabled={syncingScreens}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncingScreens ? 'animate-spin' : ''}`} />
+                      Обновить
+                    </button>
+                  )}
+
+                  <a
+                    href={
+                      expandedItem.laptop.googleRemoteUrl && /^https?:\/\//i.test(expandedItem.laptop.googleRemoteUrl)
+                        ? expandedItem.laptop.googleRemoteUrl
+                        : 'https://remotedesktop.google.com/access'
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-lg whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Управлять (Google)
+                  </a>
+
+                  {!expandedItem.isUnregistered && (
                     <button
                       type="button"
                       onClick={() => {
-                        const prev = items[(expandedIndex - 1 + items.length) % items.length];
-                        setExpandedLaptopId(prev.laptop.id);
+                        const id = expandedItem.laptop.id;
+                        setExpandedLaptopId(null);
+                        onOpenLaptop(id);
                       }}
-                      className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-                      title="Предыдущий ноутбук (←)"
+                      className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg"
                     >
-                      <ChevronLeft className="w-4 h-4" />
+                      Карточка
                     </button>
-                    <span className="text-xs font-mono text-slate-400 px-1 tabular-nums">
-                      {expandedIndex + 1}/{items.length}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = items[(expandedIndex + 1) % items.length];
-                        setExpandedLaptopId(next.laptop.id);
-                      }}
-                      className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-                      title="Следующий ноутбук (→)"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
-
-                {connectedFolderName && (
-                  <button
-                    type="button"
-                    onClick={onRefreshScreens}
-                    disabled={syncingScreens}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg disabled:opacity-60"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${syncingScreens ? 'animate-spin' : ''}`} />
-                    Обновить
-                  </button>
-                )}
-
-                <a
-                  href={
-                    expandedItem.laptop.googleRemoteUrl && /^https?:\/\//i.test(expandedItem.laptop.googleRemoteUrl)
-                      ? expandedItem.laptop.googleRemoteUrl
-                      : 'https://remotedesktop.google.com/access'
-                  }
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-lg whitespace-nowrap"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  Управлять (Google)
-                </a>
-
-                {!expandedItem.isUnregistered && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const id = expandedItem.laptop.id;
-                      setExpandedLaptopId(null);
-                      onOpenLaptop(id);
-                    }}
-                    className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg"
-                  >
-                    Карточка
-                  </button>
-                )}
+                  )}
+                </div>
 
                 <button
                   type="button"
                   onClick={() => setExpandedLaptopId(null)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
                   title="Закрыть (Esc)"
+                  aria-label="Закрыть"
                 >
                   <X className="w-4 h-4" />
                   <span className="hidden sm:inline">Закрыть</span>
@@ -770,7 +836,7 @@ export function MonitoringView({
                         <div className="text-xs text-slate-400">{desc.secondary}</div>
                       )}
                       <div className="text-xs text-slate-400 max-w-md mx-auto pt-1">
-                        Снимки экрана для этого ноутбука сейчас не приходят. Нажмите «Управлять (Google)» сверху, чтобы открыть живой экран.
+                        Снимки экрана для этого ноутбука сейчас не приходят. Нажмите «Управлять», чтобы открыть живой экран.
                       </div>
                     </div>
                   );
@@ -782,10 +848,74 @@ export function MonitoringView({
                     Для {expandedItem.laptop.code} ещё нет данных мониторинга
                   </div>
                   <div className="text-xs text-slate-400">
-                    Но вы можете сразу открыть экран через кнопку «Управлять (Google)» справа сверху.
+                    Но вы можете сразу открыть экран через кнопку «Управлять».
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Mobile thumb-friendly bottom bar */}
+            <div className="sm:hidden px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] bg-slate-900/95 border-t border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              {items.length > 1 ? (
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prev = items[(expandedIndex - 1 + items.length) % items.length];
+                      setExpandedLaptopId(prev.laptop.id);
+                    }}
+                    className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                    aria-label="Предыдущий ноутбук"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-[11px] font-mono text-slate-400 px-1 tabular-nums">
+                    {expandedIndex + 1}/{items.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = items[(expandedIndex + 1) % items.length];
+                      setExpandedLaptopId(next.laptop.id);
+                    }}
+                    className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                    aria-label="Следующий ноутбук"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!expandedItem.isUnregistered && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = expandedItem.laptop.id;
+                      setExpandedLaptopId(null);
+                      onOpenLaptop(id);
+                    }}
+                    className="px-3 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg whitespace-nowrap"
+                  >
+                    Карточка
+                  </button>
+                )}
+                <a
+                  href={
+                    expandedItem.laptop.googleRemoteUrl && /^https?:\/\//i.test(expandedItem.laptop.googleRemoteUrl)
+                      ? expandedItem.laptop.googleRemoteUrl
+                      : 'https://remotedesktop.google.com/access'
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-lg whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Управлять
+                </a>
+              </div>
             </div>
           </div>,
           document.body,

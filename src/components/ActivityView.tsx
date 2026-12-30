@@ -28,7 +28,7 @@ interface ActivityViewProps {
   onGoToAgent: () => void;
   onLinkHostToLaptop?: (hostname: string, laptopId: string) => void;
   onCreateLaptopForHost?: (hostname: string, locationKey: LocationKey) => void;
-  onDeleteUnlinkedHost?: (hostname: string) => void;
+  onDeleteUnlinkedHost?: (hostname: string) => void | Promise<void>;
 }
 
 const CAT_LABELS: Record<ActivityLogRecord['category'], string> = {
@@ -114,6 +114,8 @@ export function ActivityView({
   const [linkTargets, setLinkTargets] = useState<Record<string, string>>({});
   const [createLocs, setCreateLocs] = useState<Record<string, LocationKey>>({});
   const [showAllUnlinked, setShowAllUnlinked] = useState(false);
+  const [confirmDeleteHost, setConfirmDeleteHost] = useState<string | null>(null);
+  const [deletingHost, setDeletingHost] = useState<string | null>(null);
 
   const laptopIdSet = useMemo(() => new Set(laptops.map((l) => l.id)), [laptops]);
 
@@ -227,7 +229,8 @@ export function ActivityView({
     return m > 0 ? `${h} ч ${m} мин` : `${h} ч`;
   };
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const nowLocal = new Date();
+  const todayStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
   const activeLaptopLabel =
     selectedLaptopId !== 'all'
       ? availableLaptops.find((l) => l.id === selectedLaptopId)?.code || ''
@@ -452,15 +455,44 @@ export function ActivityView({
                     )}
 
                     {onDeleteUnlinkedHost && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteUnlinkedHost(item.hostname)}
-                        className="p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-red-50 rounded-lg transition-colors"
-                        title={`Удалить старые записи для ${item.hostname}`}
-                        aria-label={`Удалить старые записи для ${item.hostname}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      confirmDeleteHost === key ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingHost === key}
+                            onClick={async () => {
+                              setDeletingHost(key);
+                              try {
+                                await onDeleteUnlinkedHost(item.hostname);
+                              } finally {
+                                setDeletingHost(null);
+                                setConfirmDeleteHost(null);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 text-xs font-medium bg-[#DC2626] text-white rounded-lg hover:bg-red-700 disabled:opacity-60 whitespace-nowrap"
+                          >
+                            {deletingHost === key ? 'Удаление…' : 'Удалить'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingHost === key}
+                            onClick={() => setConfirmDeleteHost(null)}
+                            className="px-2 py-1.5 text-xs text-[#64748B] hover:text-[#111827] whitespace-nowrap"
+                          >
+                            Отмена
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteHost(key)}
+                          className="p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-red-50 rounded-lg transition-colors"
+                          title={`Удалить старые записи для ${item.hostname}`}
+                          aria-label={`Удалить старые записи для ${item.hostname}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
@@ -569,7 +601,55 @@ export function ActivityView({
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Compact mobile cards (no horizontal scroll on phones) */}
+              <div className="sm:hidden divide-y divide-[#F1F5F9]">
+                {filtered.slice(0, 120).map((row) => {
+                  const isBrowser = BROWSER_PROCS.test(row.appName);
+                  const tabTitle = cleanTabTitle(row.windowTitle, row.appName);
+                  const primaryTitle = isBrowser && tabTitle ? tabTitle : row.appName;
+                  const secondaryLine = isBrowser ? formatBrowserLabel(row.appName) : tabTitle || '';
+
+                  return (
+                    <div key={row.id} className="py-3 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex items-start gap-1.5 text-sm font-medium text-[#111827] leading-snug">
+                          {isBrowser && <Globe className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5" />}
+                          <span className="break-words">{primaryTitle}</span>
+                        </div>
+                        <span className="font-mono text-xs font-semibold text-[#111827] tabular-nums whitespace-nowrap shrink-0">
+                          {row.minutes} мин
+                        </span>
+                      </div>
+                      {secondaryLine && (
+                        <div className="text-xs text-[#64748B] truncate">{secondaryLine}</div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]">
+                        {laptopIdSet.has(row.laptopId) ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenLaptopById(row.laptopId)}
+                            className="font-mono font-semibold text-[#2563EB] hover:underline"
+                          >
+                            {row.laptopCode}
+                          </button>
+                        ) : (
+                          <span className="font-mono text-[#64748B]">{row.laptopCode}</span>
+                        )}
+                        <span className="font-mono text-[#64748B] tabular-nums">
+                          {formatTimeSpan(row)}
+                          {dateFilter === 'all' && row.date ? ` · ${formatDateRu(row.date)}` : ''}
+                        </span>
+                        <span className={`font-medium ${CAT_TEXT_CLASS[row.category]}`}>
+                          {CAT_LABELS[row.category]}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop timeline table */}
+              <div className="hidden sm:block overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-left text-xs text-[#64748B] border-b border-[#E5E7EB]">
@@ -684,7 +764,7 @@ export function ActivityView({
                 </ResponsiveContainer>
               </div>
               <p className="text-xs text-[#64748B] leading-relaxed pt-2 border-t border-[#F1F5F9]">
-                Как это работает: агент раз в минуту записывает заголовки открытых окон и активных вкладок браузера (например, «Google Картинки» или «YouTube»), не читая историю браузера и не вызывая срабатываний антивируса. Закрытые за пару секунд вкладки и режим инкогнито сюда не попадают.
+                Как это работает: агент каждые 30 секунд во время урока (и раз в минуту в простое) записывает заголовки открытых окон и активных вкладок браузера (например, «Google Картинки» или «YouTube»), не читая историю браузера и не вызывая срабатываний антивируса. Закрытые за пару секунд вкладки и режим инкогнито сюда не попадают.
               </p>
             </div>
           </div>

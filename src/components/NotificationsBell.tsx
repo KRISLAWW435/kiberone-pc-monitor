@@ -62,6 +62,18 @@ function saveBrowserNotifPref(enabled: boolean): void {
   }
 }
 
+function getLocalDateBucket(isoOrMs: string | number): string {
+  const d = new Date(isoOrMs);
+  if (Number.isNaN(d.getTime())) return String(isoOrMs).slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function getLocalHourBucket(isoOrMs: string | number): string {
+  const d = new Date(isoOrMs);
+  if (Number.isNaN(d.getTime())) return String(isoOrMs).slice(0, 13);
+  return `${getLocalDateBucket(isoOrMs)}T${String(d.getHours()).padStart(2, '0')}`;
+}
+
 function formatShortTime(iso: string): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -141,7 +153,7 @@ export function NotificationsBell({
 
       // Game launched on an online laptop
       if (isOnline && activeApp && GAME_APP_RE.test(activeApp)) {
-        const dayHourBucket = lastSeen.slice(0, 13);
+        const dayHourBucket = getLocalHourBucket(lastSeen);
         list.push({
           id: `game_${lap.id}_${activeApp.toLowerCase()}_${dayHourBucket}`,
           tone: 'warn',
@@ -156,7 +168,7 @@ export function NotificationsBell({
       // Critical repair state
       if (lap.healthStatus === 'red' && lap.usageStatus !== 'repair') {
         list.push({
-          id: `health_${lap.id}_${lap.lastReportAtIso.slice(0, 10) || 'red'}`,
+          id: `health_${lap.id}_${lap.lastReportAtIso ? getLocalDateBucket(lap.lastReportAtIso) : 'red'}`,
           tone: 'critical',
           kind: 'health',
           title: `${lap.code}: требуется ремонт`,
@@ -169,7 +181,7 @@ export function NotificationsBell({
       // Low free disk space
       if (lap.ssdFreeGb > 0 && lap.ssdFreeGb < (settings.diskWarnGb || 25)) {
         list.push({
-          id: `disk_${lap.id}_${Math.round(lap.ssdFreeGb)}_${lap.lastReportAtIso.slice(0, 10) || 'low'}`,
+          id: `disk_${lap.id}_${Math.round(lap.ssdFreeGb)}_${lap.lastReportAtIso ? getLocalDateBucket(lap.lastReportAtIso) : 'low'}`,
           tone: 'warn',
           kind: 'disk',
           title: `${lap.code}: мало места на диске`,
@@ -187,7 +199,7 @@ export function NotificationsBell({
         isOnline
       ) {
         list.push({
-          id: `bat_${lap.id}_${Math.floor(lap.batteryChargePct / 5)}_${lastSeen.slice(0, 13)}`,
+          id: `bat_${lap.id}_${Math.floor(lap.batteryChargePct / 5)}_${getLocalHourBucket(lastSeen)}`,
           tone: 'warn',
           kind: 'battery',
           title: `${lap.code}: низкий заряд (${lap.batteryChargePct}%)`,
@@ -200,7 +212,7 @@ export function NotificationsBell({
       // Disabled antivirus
       if (lap.defenderStatus === 'Defender выключен') {
         list.push({
-          id: `sec_${lap.id}_${lap.lastReportAtIso.slice(0, 10) || 'off'}`,
+          id: `sec_${lap.id}_${lap.lastReportAtIso ? getLocalDateBucket(lap.lastReportAtIso) : 'off'}`,
           tone: 'critical',
           kind: 'security',
           title: `${lap.code}: выключен антивирус`,
@@ -215,7 +227,7 @@ export function NotificationsBell({
     (['pobeda', 'mongora'] as const).forEach((locKey) => {
       const codes = onlineByLoc[locKey];
       if (codes.length >= 2) {
-        const hourBucket = new Date(nowMs).toISOString().slice(0, 13);
+        const hourBucket = getLocalHourBucket(nowMs);
         list.push({
           id: `lesson_${locKey}_${hourBucket}`,
           tone: 'info',
@@ -258,7 +270,7 @@ export function NotificationsBell({
     try {
       new Notification(`KIBERone · ${top.title}`, {
         body: top.subtitle,
-        icon: './favicon.svg',
+        icon: './favicon.svg?v=2',
         tag: top.id,
       });
     } catch {

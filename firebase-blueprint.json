@@ -145,7 +145,7 @@
     },
     "SchoolSettings": {
       "title": "SchoolSettings",
-      "description": "Настройки школы: токен агента, авто-правила устранения ошибок и белый список программ",
+      "description": "Настройки школы: токен агента, авто-правила устранения ошибок, белый список программ и общий шаблон лаунчера",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -156,6 +156,7 @@
         "batteryWarnPct": { "type": "integer" },
         "diskWarnGb": { "type": "integer" },
         "whitelistApps": { "type": "array" },
+        "launcher": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

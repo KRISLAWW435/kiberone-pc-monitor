@@ -14,6 +14,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
+  DEFAULT_LAUNCHER_THEME,
   DEFAULT_MANUAL_CHECK,
   type ActivityLogRecord,
   type AgentCommandRecord,
@@ -22,6 +23,8 @@ import {
   type DiagnosticSnapshot,
   type HealthStatus,
   type LaptopRecord,
+  type LauncherConfig,
+  type LauncherTheme,
   type LocationKey,
   type PowerTier,
   type ProgramFit,
@@ -287,10 +290,114 @@ function buildActivityPayload(log: ActivityLogRecord, ownerId: string) {
   return payload;
 }
 
+const VALID_WALLPAPERS = new Set<LauncherTheme['wallpaper']>([
+  'light', 'aurora', 'sunset', 'forest', 'space', 'cyber',
+]);
+const VALID_ACCENTS = new Set<LauncherTheme['accent']>([
+  'blue', 'violet', 'emerald', 'amber', 'rose', 'cyan',
+]);
+const VALID_BTN_STYLES = new Set<LauncherTheme['buttonStyle']>(['rounded', 'pill', 'sharp', 'glass']);
+const VALID_ICON_STYLES = new Set<LauncherTheme['iconStyle']>(['soft', 'solid', 'outline', 'minimal']);
+const VALID_CURSOR_STYLES = new Set<LauncherTheme['cursorStyle']>([
+  'default', 'roblox', 'minecraft_sword', 'minecraft_pick', 'creeper', 'kitty',
+  'bear', 'wand', 'rocket', 'pixel', 'pointer', 'cross',
+]);
+const VALID_AMBIENT = new Set<LauncherTheme['ambientEffect']>([
+  'none', 'bubbles', 'snow', 'fireflies', 'pixels', 'sakura',
+]);
+const VALID_WIN_STYLES = new Set<LauncherTheme['windowStyle']>(['glass', 'classic', 'neon']);
+const VALID_LAYOUTS = new Set<LauncherTheme['cardLayout']>(['cards', 'tiles']);
+const VALID_AVATARS = new Set<LauncherTheme['avatar']>([
+  'rocket', 'cat', 'robot', 'bolt', 'gamepad', 'star',
+]);
+
+function sanitizeLauncherConfig(val: unknown): LauncherConfig | undefined {
+  if (!val || typeof val !== 'object') return undefined;
+  const src = val as Partial<LauncherConfig>;
+  const rawTheme = (src.theme && typeof src.theme === 'object' ? src.theme : {}) as Partial<LauncherTheme>;
+  const theme: LauncherTheme = {
+    wallpaper: VALID_WALLPAPERS.has(rawTheme.wallpaper as LauncherTheme['wallpaper'])
+      ? (rawTheme.wallpaper as LauncherTheme['wallpaper'])
+      : DEFAULT_LAUNCHER_THEME.wallpaper,
+    accent: VALID_ACCENTS.has(rawTheme.accent as LauncherTheme['accent'])
+      ? (rawTheme.accent as LauncherTheme['accent'])
+      : DEFAULT_LAUNCHER_THEME.accent,
+    buttonStyle: VALID_BTN_STYLES.has(rawTheme.buttonStyle as LauncherTheme['buttonStyle'])
+      ? (rawTheme.buttonStyle as LauncherTheme['buttonStyle'])
+      : DEFAULT_LAUNCHER_THEME.buttonStyle,
+    iconStyle: VALID_ICON_STYLES.has(rawTheme.iconStyle as LauncherTheme['iconStyle'])
+      ? (rawTheme.iconStyle as LauncherTheme['iconStyle'])
+      : DEFAULT_LAUNCHER_THEME.iconStyle,
+    cursorStyle: VALID_CURSOR_STYLES.has(rawTheme.cursorStyle as LauncherTheme['cursorStyle'])
+      ? (rawTheme.cursorStyle as LauncherTheme['cursorStyle'])
+      : DEFAULT_LAUNCHER_THEME.cursorStyle,
+    cardLayout: VALID_LAYOUTS.has(rawTheme.cardLayout as LauncherTheme['cardLayout'])
+      ? (rawTheme.cardLayout as LauncherTheme['cardLayout'])
+      : DEFAULT_LAUNCHER_THEME.cardLayout,
+    avatar: VALID_AVATARS.has(rawTheme.avatar as LauncherTheme['avatar'])
+      ? (rawTheme.avatar as LauncherTheme['avatar'])
+      : DEFAULT_LAUNCHER_THEME.avatar,
+    showGreeting: typeof rawTheme.showGreeting === 'boolean' ? rawTheme.showGreeting : DEFAULT_LAUNCHER_THEME.showGreeting,
+    showEffects: typeof rawTheme.showEffects === 'boolean' ? rawTheme.showEffects : DEFAULT_LAUNCHER_THEME.showEffects,
+    soundFx: typeof rawTheme.soundFx === 'boolean' ? rawTheme.soundFx : DEFAULT_LAUNCHER_THEME.soundFx,
+    ambientEffect: VALID_AMBIENT.has(rawTheme.ambientEffect as LauncherTheme['ambientEffect'])
+      ? (rawTheme.ambientEffect as LauncherTheme['ambientEffect'])
+      : DEFAULT_LAUNCHER_THEME.ambientEffect,
+    windowStyle: VALID_WIN_STYLES.has(rawTheme.windowStyle as LauncherTheme['windowStyle'])
+      ? (rawTheme.windowStyle as LauncherTheme['windowStyle'])
+      : DEFAULT_LAUNCHER_THEME.windowStyle,
+    playfulDesktop: typeof rawTheme.playfulDesktop === 'boolean' ? rawTheme.playfulDesktop : DEFAULT_LAUNCHER_THEME.playfulDesktop,
+    easterEggs: typeof rawTheme.easterEggs === 'boolean' ? rawTheme.easterEggs : DEFAULT_LAUNCHER_THEME.easterEggs,
+  };
+
+  const apps = Array.isArray(src.apps)
+    ? src.apps.slice(0, 50).map((item, idx) => ({
+        id: truncStr(item?.id || `app_${idx}`, 60),
+        name: truncStr(item?.name || 'App', 80),
+        target: truncStr(item?.target || '', 160),
+        allowed: Boolean(item?.allowed),
+      }))
+    : [];
+
+  const folders = Array.isArray(src.folders)
+    ? src.folders.slice(0, 30).map((item, idx) => ({
+        id: truncStr(item?.id || `fld_${idx}`, 60),
+        name: truncStr(item?.name || 'Folder', 80),
+        path: truncStr(item?.path || '', 260),
+        allowed: Boolean(item?.allowed),
+      }))
+    : [];
+
+  const sites = Array.isArray(src.sites)
+    ? src.sites.slice(0, 50).map((item, idx) => ({
+        id: truncStr(item?.id || `site_${idx}`, 60),
+        name: truncStr(item?.name || 'Site', 80),
+        url: truncStr(item?.url || '', 300),
+        domain: truncStr(item?.domain || '', 120),
+        allowed: Boolean(item?.allowed),
+      }))
+    : [];
+
+  return {
+    lessonTitle: truncStr(src.lessonTitle || 'Урок KIBERone', 120),
+    displayMode: src.displayMode === 'clean' ? 'clean' : 'lock',
+    browserMode: src.browserMode === 'none' ? 'none' : 'whitelist',
+    mentorPin: truncStr(src.mentorPin || '1234', 20),
+    restartBrowsersOnApply: Boolean(src.restartBrowsersOnApply ?? true),
+    allowStudentCustomization: typeof src.allowStudentCustomization === 'boolean' ? src.allowStudentCustomization : true,
+    syncRealDesktop: typeof src.syncRealDesktop === 'boolean' ? src.syncRealDesktop : true,
+    theme,
+    apps,
+    folders,
+    sites,
+  };
+}
+
 function buildSettingsPayload(settings: SchoolSettings, ownerId: string) {
   const rawToken = String(settings.agentToken || '').trim();
   const agentToken =
     rawToken.length >= 8 ? rawToken.slice(0, 128) : `${rawToken || 'kiber'}_${Date.now().toString(36)}`.slice(0, 128);
+  const launcher = sanitizeLauncherConfig(settings.launcher);
   return {
     ownerId: sanitizeFirestoreId(ownerId, 'usr'),
     agentToken,
@@ -300,6 +407,7 @@ function buildSettingsPayload(settings: SchoolSettings, ownerId: string) {
     batteryWarnPct: clampInt(settings.batteryWarnPct, 5, 80, 25),
     diskWarnGb: clampInt(settings.diskWarnGb, 5, 200, 25),
     whitelistApps: sanitizeStringList(settings.whitelistApps, 20),
+    ...(launcher ? { launcher } : {}),
   };
 }
 
@@ -521,6 +629,7 @@ export function subscribeToSchoolCollections(
           batteryWarnPct: Number(data.batteryWarnPct) || 25,
           diskWarnGb: Number(data.diskWarnGb) || 25,
           whitelistApps: Array.isArray(data.whitelistApps) ? data.whitelistApps.map(String) : [],
+          launcher: data.launcher ? sanitizeLauncherConfig(data.launcher) : undefined,
         });
       },
       handleErr('school_settings'),
@@ -636,9 +745,47 @@ export async function upsertLaptopDoc(
   }
 }
 
-export async function deleteLaptopDoc(laptopId: string): Promise<void> {
+export async function deleteLaptopDoc(
+  laptopId: string,
+  uid?: string,
+  email?: string | null,
+): Promise<void> {
   const id = sanitizeFirestoreId(laptopId, 'lap');
   const path = `laptops/${id}`;
+  const admin = isAdminEmail(email);
+
+  // 1. Delete reports subcollection BEFORE deleting the parent laptop doc
+  //    because firestore.rules checks get(laptops/{id}).data.ownerId.
+  if (uid && auth.currentUser?.uid === uid) {
+    try {
+      const repCol = collection(db, 'laptops', id, 'reports');
+      const repSnap = await getDocs(
+        admin ? query(repCol, limit(50)) : query(repCol, where('ownerId', '==', uid), limit(50)),
+      );
+      for (const r of repSnap.docs) {
+        await deleteDoc(doc(db, 'laptops', id, 'reports', r.id));
+      }
+    } catch {
+      // Non-fatal: still proceed to remove the laptop doc
+    }
+
+    // 2. Delete linked activity_logs and agent_commands (filter in memory to avoid composite index requirements)
+    const cleanupLinked = async (colName: 'activity_logs' | 'agent_commands', cap: number) => {
+      try {
+        const snap = await getDocs(scopedQuery(colName, uid, cap, admin));
+        for (const d of snap.docs) {
+          if (d.data().laptopId === id) {
+            await deleteDoc(doc(db, colName, d.id));
+          }
+        }
+      } catch {
+        // Non-fatal cleanup
+      }
+    };
+    await cleanupLinked('activity_logs', 250);
+    await cleanupLinked('agent_commands', 100);
+  }
+
   try {
     await deleteDoc(doc(db, 'laptops', id));
   } catch (error) {
@@ -723,6 +870,16 @@ export async function updateCommandStatusDoc(
   }
 }
 
+export async function deleteCommandDoc(commandId: string): Promise<void> {
+  const id = sanitizeFirestoreId(commandId, 'cmd');
+  const path = `agent_commands/${id}`;
+  try {
+    await deleteDoc(doc(db, 'agent_commands', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function upsertActivityLogDoc(
   log: ActivityLogRecord,
   uid: string,
@@ -785,6 +942,7 @@ export async function upsertSettingsDoc(
         batteryWarnPct: payload.batteryWarnPct,
         diskWarnGb: payload.diskWarnGb,
         whitelistApps: payload.whitelistApps,
+        ...(payload.launcher ? { launcher: payload.launcher } : {}),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -1063,21 +1221,25 @@ export async function pruneOldCloudRecords(
     return { deletedActivity: 0, deletedReports: 0 };
   }
   const admin = isAdminEmail(email);
-  const cutoffIso = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  const cutoffDate = cutoffIso.slice(0, 10);
+  const cutoffMs = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const cutoffIso = new Date(cutoffMs).toISOString();
+  const cutoffLocal = new Date(cutoffMs);
+  const cutoffDate = `${cutoffLocal.getFullYear()}-${String(cutoffLocal.getMonth() + 1).padStart(2, '0')}-${String(cutoffLocal.getDate()).padStart(2, '0')}`;
   let deletedActivity = 0;
   let deletedReports = 0;
 
-  // 1. Prune activity_logs older than RETENTION_DAYS (capped per run)
+  // 1. Prune activity_logs older than RETENTION_DAYS (oldest first, capped per run)
   try {
-    const actSnap = await getDocs(scopedQuery('activity_logs', uid, 250, admin));
-    for (const d of actSnap.docs) {
+    const actSnap = await getDocs(scopedQuery('activity_logs', uid, 400, admin));
+    const expiredDocs = actSnap.docs
+      .map((d) => ({ id: d.id, date: String(d.data().date || '') }))
+      .filter((item) => item.date && VALID_DATE_RE.test(item.date) && item.date < cutoffDate)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    for (const item of expiredDocs) {
       if (deletedActivity >= 50) break;
-      const dateStr = String(d.data().date || '');
-      if (dateStr && VALID_DATE_RE.test(dateStr) && dateStr < cutoffDate) {
-        await deleteDoc(doc(db, 'activity_logs', d.id));
-        deletedActivity += 1;
-      }
+      await deleteDoc(doc(db, 'activity_logs', item.id));
+      deletedActivity += 1;
     }
   } catch {
     // Non-fatal background maintenance
