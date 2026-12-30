@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -9,6 +9,8 @@ import {
   Globe,
   Laptop,
   Lock,
+  Maximize2,
+  Palette,
   Plus,
   RotateCcw,
   Save,
@@ -21,9 +23,22 @@ import {
   LOCATION_LABELS,
   type LaptopRecord,
   type LauncherConfig,
+  type LauncherTheme,
   type SchoolSettings,
 } from '../types';
 import { extractInstalledSoftwareList } from '../lib/diagnostics';
+import {
+  LAUNCHER_AMBIENT_EFFECTS,
+  LAUNCHER_CURSORS,
+  LAUNCHER_WALLPAPERS,
+  LAUNCHER_WINDOW_STYLES,
+  collectEmbeddedWallpapers,
+  getCursorDef,
+  getWallpaperCssStyle,
+  getWallpaperDef,
+  resolveLauncherTheme,
+  triggerImageDownload,
+} from '../lib/launcherThemes';
 import {
   buildLauncherConfigPayload,
   buildLauncherPs1,
@@ -32,6 +47,14 @@ import {
   downloadTextFile,
 } from '../lib/psScripts';
 import { HoverTooltip } from './HoverTooltip';
+import { LauncherFullscreenPreview } from './LauncherFullscreenPreview';
+import { AnimatedDesktopCursor, CursorGlyph } from './AnimatedCursorOverlay';
+import { DesktopAmbientOverlay } from './DesktopAmbientOverlay';
+import {
+  OfficialDesktopIcon,
+  WindowsFolderIcon,
+  WindowsStartIcon,
+} from './OfficialDesktopIcon';
 
 interface LauncherViewProps {
   laptops: LaptopRecord[];
@@ -67,23 +90,32 @@ const PRESETS: Array<{
     label: 'Scratch / младшие',
     lessonTitle: 'Scratch и логика',
     allowApps: ['app_scratch', 'app_chrome'],
-    allowSites: ['site_scratch', 'site_kiberone'],
+    allowSites: ['site_scratch'],
   },
   {
     id: 'python',
     label: 'Python и веб',
     lessonTitle: 'Python / HTML / Figma',
     allowApps: ['app_vscode', 'app_figma', 'app_chrome'],
-    allowSites: ['site_figma', 'site_replit', 'site_stepik', 'site_github', 'site_kiberone'],
+    allowSites: ['site_figma', 'site_replit', 'site_stepik', 'site_github'],
   },
   {
     id: '3d',
     label: '3D / Roblox / Unity',
     lessonTitle: '3D и разработка игр',
     allowApps: ['app_roblox_studio', 'app_blender', 'app_unity', 'app_chrome'],
-    allowSites: ['site_tinkercad', 'site_roblox', 'site_kiberone'],
+    allowSites: ['site_tinkercad', 'site_roblox'],
   },
 ];
+
+function stripRemovedSites(raw: LauncherConfig): LauncherConfig {
+  return {
+    ...raw,
+    sites: raw.sites.filter(
+      (s) => s.id !== 'site_kiberone' && !s.domain.toLowerCase().includes('kiber-one.com'),
+    ),
+  };
+}
 
 export function LauncherView({
   laptops,
@@ -96,17 +128,26 @@ export function LauncherView({
   onUnlockBrowsers,
   onNotify,
 }: LauncherViewProps) {
-  const globalCfg: LauncherConfig = settings.launcher || DEFAULT_LAUNCHER_CONFIG;
+  const globalCfg: LauncherConfig = stripRemovedSites(settings.launcher || DEFAULT_LAUNCHER_CONFIG);
   const [selectedLaptopId, setSelectedLaptopId] = useState<string>('global');
   const selectedLaptop =
     selectedLaptopId === 'global' ? undefined : laptops.find((l) => l.id === selectedLaptopId);
-  const cfg: LauncherConfig = selectedLaptop?.launcherConfig || globalCfg;
+  const cfg: LauncherConfig = selectedLaptop?.launcherConfig
+    ? stripRemovedSites(selectedLaptop.launcherConfig)
+    : globalCfg;
 
   const [showPin, setShowPin] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<'run' | 'reset' | null>(null);
   const [savingFolder, setSavingFolder] = useState(false);
+  const [downloadingApp, setDownloadingApp] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [softwareSearch, setSoftwareSearch] = useState('');
+
+  const theme = resolveLauncherTheme(cfg.theme);
+  const wp = getWallpaperDef(theme.wallpaper);
+  const cursorDef = getCursorDef(theme.cursorStyle);
+  const inlineSurfaceRef = useRef<HTMLDivElement | null>(null);
 
   const [newAppName, setNewAppName] = useState('');
   const [newAppTarget, setNewAppTarget] = useState('');
@@ -121,6 +162,10 @@ export function LauncherView({
     } else {
       await onUpdateSettings({ launcher: next });
     }
+  };
+
+  const updateTheme = (nextTheme: LauncherTheme) => {
+    updateCfg({ ...cfg, theme: nextTheme });
   };
 
   const installedSoftware = selectedLaptop
@@ -287,10 +332,25 @@ export function LauncherView({
   };
 
   const handleDownloadLauncher = async () => {
-    const pinHash = await computePinHashHex(cfg.mentorPin || '1234');
-    const suffix = selectedLaptop ? `-${selectedLaptop.code}` : '';
-    downloadTextFile(`KIBERone-Launcher${suffix}.ps1`, buildLauncherPs1(cfg, syncFolderPath, pinHash));
-    onNotify(`Лаунчер KIBERone-Launcher${suffix}.ps1 скачан`, 'success');
+    setDownloadingApp(true);
+    try {
+      const pinHash = await computePinHashHex(cfg.mentorPin || '1234');
+      const embeddedWallpapers = await collectEmbeddedWallpapers();
+      const suffix = selectedLaptop ? `-${selectedLaptop.code}` : '';
+      downloadTextFile(
+        `KIBERone-Launcher${suffix}.ps1`,
+        buildLauncherPs1(cfg, syncFolderPath, pinHash, embeddedWallpapers),
+      );
+      onNotify(`Приложение лаунчера KIBERone-Launcher${suffix}.ps1 скачано (с заставками KIBERone)`, 'success');
+    } finally {
+      setDownloadingApp(false);
+    }
+  };
+
+  const handleDownloadWallpaper = () => {
+    if (!wp.imageUrl) return;
+    triggerImageDownload(wp.imageUrl, wp.imageFileName || `kiberone-wallpaper-${wp.id}.jpg`);
+    onNotify(`Заставка «${wp.label}» скачана`, 'success');
   };
 
   const handleDownloadReset = () => {
@@ -298,7 +358,8 @@ export function LauncherView({
     onNotify('Скрипт сброса браузеров скачан', 'success');
   };
 
-  const runCmd = `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Downloads\\KIBERone-Launcher.ps1"`;
+  const launcherFileName = selectedLaptop ? `KIBERone-Launcher-${selectedLaptop.code}.ps1` : 'KIBERone-Launcher.ps1';
+  const runCmd = `powershell -STA -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Downloads\\${launcherFileName}"`;
   const resetCmd = `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Downloads\\KIBERone-Reset-Browsers.ps1"`;
 
   const copyText = (id: 'run' | 'reset', txt: string) => {
@@ -541,9 +602,12 @@ export function LauncherView({
                     key={prog}
                     className="px-3 py-2 rounded-xl border border-[#E5E7EB] bg-[#FAFAFB] flex items-center justify-between gap-2"
                   >
-                    <span className="text-xs text-[#111827] truncate" title={prog}>
-                      {prog}
-                    </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <OfficialDesktopIcon kind="app" name={prog} size={22} />
+                      <span className="text-xs text-[#111827] truncate" title={prog}>
+                        {prog}
+                      </span>
+                    </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
@@ -607,6 +671,13 @@ export function LauncherView({
                     >
                       <Check className="w-3 h-3" />
                     </span>
+                    <OfficialDesktopIcon
+                      kind="app"
+                      name={app.name}
+                      target={app.target}
+                      size={24}
+                      locked={!app.allowed}
+                    />
                     <span className="min-w-0">
                       <span className={`block text-xs font-medium truncate ${app.allowed ? 'text-[#111827]' : 'text-[#64748B]'}`}>
                         {app.name}
@@ -686,6 +757,13 @@ export function LauncherView({
                     >
                       <Check className="w-3 h-3" />
                     </span>
+                    <OfficialDesktopIcon
+                      kind="folder"
+                      name={fld.name}
+                      target={fld.path}
+                      size={24}
+                      locked={!fld.allowed}
+                    />
                     <span className="min-w-0">
                       <span className={`block text-xs font-medium truncate ${fld.allowed ? 'text-[#111827]' : 'text-[#64748B]'}`}>
                         {fld.name}
@@ -763,6 +841,13 @@ export function LauncherView({
                     >
                       <Check className="w-3 h-3" />
                     </span>
+                    <OfficialDesktopIcon
+                      kind="site"
+                      name={site.name}
+                      target={site.url}
+                      size={24}
+                      locked={!site.allowed}
+                    />
                     <span className="min-w-0">
                       <span className={`block text-xs font-medium truncate ${site.allowed ? 'text-[#111827]' : 'text-[#64748B]'}`}>
                         {site.name}
@@ -812,26 +897,271 @@ export function LauncherView({
         </div>
       </div>
 
+      {/* Style Customization & Authentic Windows Desktop Preview */}
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#F1F5F9] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Palette className="w-4 h-4 text-[#2563EB]" />
+            <span className="text-xs font-semibold text-[#111827]">
+              Вид рабочего стола (как обычный Windows)
+            </span>
+            <span className="text-[11px] text-[#64748B]">
+              · Выход наставника: <strong>Ctrl+Shift+M</strong> или ПКМ → «Параметры наставника»
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label
+              className="inline-flex items-center gap-1.5 text-[11px] text-[#475569] cursor-pointer"
+              title="На ноутбуках автоматически читает все ярлыки рабочего стола Windows: разрешённые открыты, лишние скрыты или под замком"
+            >
+              <input
+                type="checkbox"
+                checked={cfg.syncRealDesktop ?? true}
+                onChange={(e) => updateCfg({ ...cfg, syncRealDesktop: e.target.checked })}
+                className="accent-[#2563EB]"
+              />
+              Реальные ярлыки Windows
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569] cursor-pointer mr-1">
+              <input
+                type="checkbox"
+                checked={cfg.allowStudentCustomization ?? true}
+                onChange={(e) => updateCfg({ ...cfg, allowStudentCustomization: e.target.checked })}
+                className="accent-[#2563EB]"
+              />
+              «Персонализация» по ПКМ
+            </label>
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#111827] hover:bg-[#1E293B] text-white rounded-xl whitespace-nowrap transition-colors"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              На весь экран
+            </button>
+          </div>
+        </div>
+
+        {/* Quick KIBERone wallpaper & cursor bar */}
+        <div className="px-5 py-3 border-b border-[#F1F5F9] bg-[#FAFAFB] flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[#64748B] font-medium">Заставка:</span>
+            {LAUNCHER_WALLPAPERS.filter((w) => w.imageUrl).map((w) => {
+              const active = theme.wallpaper === w.id;
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  title={w.label}
+                  onClick={() => updateTheme({ ...theme, wallpaper: w.id })}
+                  className={`flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-lg border transition-colors ${
+                    active
+                      ? 'border-[#111827] bg-white text-[#111827] font-semibold'
+                      : 'border-[#E2E8F0] bg-white/70 text-[#475569] hover:border-[#94A3B8]'
+                  }`}
+                >
+                  <span
+                    className="w-8 h-5 rounded overflow-hidden shrink-0 inline-block"
+                    style={getWallpaperCssStyle(w)}
+                  >
+                    {w.imageUrl && (
+                      <img
+                        src={w.imageUrl}
+                        alt={w.label}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                  </span>
+                  <span className="whitespace-nowrap">{w.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {wp.imageUrl && (
+              <button
+                type="button"
+                onClick={handleDownloadWallpaper}
+                className="inline-flex items-center gap-1 text-[#2563EB] hover:underline font-medium whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                Скачать обои
+              </button>
+            )}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[#64748B] font-medium">Курсор:</span>
+              <span className="w-7 h-7 rounded-md bg-white border border-[#E2E8F0] inline-flex items-center justify-center shrink-0">
+                <CursorGlyph styleId={theme.cursorStyle} size={22} animate={theme.cursorStyle !== 'default'} />
+              </span>
+              <select
+                aria-label="Курсор внутри рабочего стола"
+                value={theme.cursorStyle}
+                onChange={(e) => updateTheme({ ...theme, cursorStyle: e.target.value as LauncherTheme['cursorStyle'] })}
+                className="px-2 py-0.5 rounded-md bg-white border border-[#E2E8F0] text-[#111827]"
+              >
+                {LAUNCHER_CURSORS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[#64748B] font-medium">Эффект:</span>
+              <select
+                aria-label="Эффект поверх рабочего стола"
+                value={theme.ambientEffect}
+                onChange={(e) =>
+                  updateTheme({ ...theme, ambientEffect: e.target.value as LauncherTheme['ambientEffect'] })
+                }
+                className="px-2 py-0.5 rounded-md bg-white border border-[#E2E8F0] text-[#111827]"
+              >
+                {LAUNCHER_AMBIENT_EFFECTS.map((ef) => (
+                  <option key={ef.id} value={ef.id}>
+                    {ef.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[#64748B] font-medium">Окна:</span>
+              <select
+                aria-label="Стиль окон и виджетов"
+                value={theme.windowStyle}
+                onChange={(e) =>
+                  updateTheme({ ...theme, windowStyle: e.target.value as LauncherTheme['windowStyle'] })
+                }
+                className="px-2 py-0.5 rounded-md bg-white border border-[#E2E8F0] text-[#111827]"
+              >
+                {LAUNCHER_WINDOW_STYLES.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Authentic Windows 11 Desktop Inline Preview — KIBERone wallpaper + official icons */}
+        <div
+          ref={inlineSurfaceRef}
+          data-custom-cursor={theme.cursorStyle !== 'default' ? 'on' : 'off'}
+          className="relative h-72 p-3 overflow-hidden transition-colors"
+          style={{ ...getWallpaperCssStyle(wp), cursor: cursorDef.css }}
+          onClick={() => setPreviewOpen(true)}
+          title="Нажмите, чтобы открыть предпросмотр на весь экран"
+        >
+          <DesktopAmbientOverlay
+            surfaceRef={inlineSurfaceRef}
+            effect={theme.ambientEffect}
+            soundFx={theme.soundFx}
+            compact
+          />
+          <AnimatedDesktopCursor
+            surfaceRef={inlineSurfaceRef}
+            cursorStyle={theme.cursorStyle}
+            showTrail={theme.showEffects}
+          />
+          <div
+            className="relative z-10 h-full gap-x-2 gap-y-1.5"
+            style={{
+              display: 'grid',
+              gridAutoFlow: 'column',
+              gridTemplateRows: 'repeat(3, minmax(0, 1fr))',
+              width: 'max-content',
+            }}
+          >
+            {[
+              ...cfg.apps.map((a) => ({ kind: 'app' as const, id: a.id, name: a.name, target: a.target, allowed: a.allowed })),
+              ...cfg.folders.map((f) => ({ kind: 'folder' as const, id: f.id, name: f.name, target: f.path, allowed: f.allowed })),
+              ...cfg.sites.map((s) => ({ kind: 'site' as const, id: s.id, name: s.name, target: s.url, allowed: s.allowed })),
+            ]
+              .filter((it) => cfg.displayMode !== 'clean' || it.allowed)
+              .slice(0, 12)
+              .map((it) => (
+                <div
+                  key={it.id}
+                  data-desktop-tile="1"
+                  className="desktop-tile-interactive w-[78px] flex flex-col items-center justify-start gap-1"
+                >
+                  <div className="desktop-tile-icon relative">
+                    <OfficialDesktopIcon
+                      kind={it.kind}
+                      name={it.name}
+                      target={it.target}
+                      size={40}
+                      locked={!it.allowed}
+                    />
+                    {!it.allowed && (
+                      <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#0F172A]/90 border border-white/45 flex items-center justify-center">
+                        <Lock className="w-2 h-2 text-white" />
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`text-[10px] font-medium leading-tight text-center line-clamp-2 w-full ${
+                      wp.dark ? 'text-white' : 'text-[#0F172A]'
+                    }`}
+                    style={{
+                      textShadow: wp.dark
+                        ? '0 1px 3px rgba(0,0,0,0.9)'
+                        : '0 1px 2px rgba(255,255,255,0.95), 0 0 6px rgba(255,255,255,0.85)',
+                    }}
+                  >
+                    {it.name}
+                  </span>
+                </div>
+              ))}
+          </div>
+          <span className="z-20 absolute bottom-2.5 right-3 text-[10px] text-white/95 bg-black/55 px-2.5 py-1 rounded-md backdrop-blur-sm">
+            Нажмите для полноэкранного просмотра
+          </span>
+        </div>
+
+        {/* Authentic mini Windows 11 taskbar strip */}
+        <div className="h-9 px-3 flex items-center justify-between border-t border-white/10 bg-[#141A26] text-[#F1F5F9] text-[10px]">
+          <span className="opacity-65 hidden sm:inline">🌤 21°C</span>
+          <div className="flex items-center gap-2.5 mx-auto">
+            <WindowsStartIcon size={15} />
+            <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[9.5px] opacity-80">Поиск</span>
+            <WindowsFolderIcon size={16} />
+            <OfficialDesktopIcon kind="app" name="Google Chrome" size={16} />
+          </div>
+          <span className="opacity-75 tabular-nums">РУС · 12:00</span>
+        </div>
+      </div>
+
+      <LauncherFullscreenPreview
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        config={cfg}
+        laptopName={selectedLaptop ? selectedLaptop.code : 'Все ноутбуки'}
+        onChangeTheme={updateTheme}
+      />
+
       {/* Download / Sync / Launch */}
       <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <h3 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-[#16A34A]" />
-              Запуск и обновление правил на ноутбуках
+              Приложение лаунчера и быстрая настройка на ноутбуке
             </h3>
             <p className="text-xs text-[#64748B] leading-relaxed">
-              Политики сайтов применяются официально через Windows сразу для Chrome, Edge, Яндекс.Браузера, Brave и Firefox — без конфликтов с антивирусом.
+              При первом запуске создаётся полноценное приложение Windows без чёрного окна консоли и ярлык <strong>«KIBERone Настройка»</strong> — через него (или по <strong>Ctrl+Shift+M</strong>) можно за секунды включать и выключать программы, папки, сайты и заставки прямо на ноутбуке. Все официальные иконки берутся прямо из Windows.
               {connectedFolderName
-                ? ` Папка «${connectedFolderName}» подключена: можно отправлять новые правила прямо туда без перекачивания скрипта.`
-                : ' Если подключить общую папку KIBERone_Sync, правила будут обновляться на всех ноутбуках по нажатию одной кнопки.'}
+                ? ` Папка «${connectedFolderName}» подключена.`
+                : ''}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {connectedFolderName && (
               <HoverTooltip
                 title="Обновить правила на всех ноутбуках"
-                description="Сохраняет файл launcher_config.json в общую папку KIBERone_Sync. В запущенном лаунчере достаточно нажать «Обновить правила»."
+                description="Сохраняет файл launcher_config.json в общую папку KIBERone_Sync. В запущенном лаунчере достаточно нажать «Обновить» по правому клику."
               >
                 <button
                   type="button"
@@ -845,16 +1175,17 @@ export function LauncherView({
               </HoverTooltip>
             )}
             <HoverTooltip
-              title="Скачать скрипт лаунчера"
-              description="Содержит окно лаунчера, текущие настройки, список сайтов и зашифрованный (SHA-256) PIN-код наставника."
+              title="Скачать приложение лаунчера (всё внутри)"
+              description="Включает заставки KIBERone (офлайн), извлечение реальных иконок Windows, окно быстрой настройки для наставника и автосоздание ярлыков приложения (.exe)."
             >
               <button
                 type="button"
                 onClick={handleDownloadLauncher}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-xl whitespace-nowrap"
+                disabled={downloadingApp}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-xl disabled:opacity-60 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
-                Скачать лаунчер (.ps1)
+                {downloadingApp ? 'Собираю...' : 'Скачать приложение (.ps1)'}
               </button>
             </HoverTooltip>
             <HoverTooltip

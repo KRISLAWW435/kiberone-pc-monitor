@@ -149,6 +149,61 @@ export interface SchoolSettings {
 
 export type LauncherDisplayMode = 'lock' | 'clean';
 export type LauncherBrowserMode = 'whitelist' | 'none';
+export type LauncherWallpaperId = 'light' | 'aurora' | 'sunset' | 'forest' | 'space' | 'cyber';
+export type LauncherAccentId = 'blue' | 'violet' | 'emerald' | 'amber' | 'rose' | 'cyan';
+export type LauncherButtonStyle = 'rounded' | 'pill' | 'sharp' | 'glass';
+export type LauncherIconStyle = 'soft' | 'solid' | 'outline' | 'minimal';
+export type LauncherCursorStyle =
+  | 'default'
+  | 'roblox'
+  | 'minecraft_sword'
+  | 'minecraft_pick'
+  | 'creeper'
+  | 'kitty'
+  | 'bear'
+  | 'wand'
+  | 'rocket'
+  | 'pixel'
+  | 'pointer'
+  | 'cross';
+export type LauncherAmbientEffect = 'none' | 'bubbles' | 'snow' | 'fireflies' | 'pixels' | 'sakura';
+export type LauncherWindowStyle = 'glass' | 'classic' | 'neon';
+export type LauncherCardLayout = 'cards' | 'tiles';
+export type LauncherAvatarId = 'rocket' | 'cat' | 'robot' | 'bolt' | 'gamepad' | 'star';
+
+export interface LauncherTheme {
+  wallpaper: LauncherWallpaperId;
+  accent: LauncherAccentId;
+  buttonStyle: LauncherButtonStyle;
+  iconStyle: LauncherIconStyle;
+  cursorStyle: LauncherCursorStyle;
+  cardLayout: LauncherCardLayout;
+  avatar: LauncherAvatarId;
+  showGreeting: boolean;
+  showEffects: boolean;
+  soundFx: boolean;
+  ambientEffect: LauncherAmbientEffect;
+  windowStyle: LauncherWindowStyle;
+  playfulDesktop: boolean;
+  easterEggs: boolean;
+}
+
+export const DEFAULT_LAUNCHER_THEME: LauncherTheme = {
+  wallpaper: 'light',
+  accent: 'blue',
+  buttonStyle: 'rounded',
+  iconStyle: 'soft',
+  cursorStyle: 'default',
+  cardLayout: 'cards',
+  avatar: 'rocket',
+  showGreeting: true,
+  showEffects: true,
+  soundFx: false,
+  ambientEffect: 'bubbles',
+  windowStyle: 'glass',
+  playfulDesktop: true,
+  easterEggs: false,
+};
 
 export interface LauncherAppItem {
   id: string;
@@ -178,6 +233,9 @@ export interface LauncherConfig {
   browserMode: LauncherBrowserMode;
   mentorPin: string;
   restartBrowsersOnApply: boolean;
+  allowStudentCustomization?: boolean;
+  syncRealDesktop?: boolean;
+  theme?: LauncherTheme;
   apps: LauncherAppItem[];
   folders: LauncherFolderItem[];
   sites: LauncherSiteItem[];
@@ -189,6 +247,9 @@ export const DEFAULT_LAUNCHER_CONFIG: LauncherConfig = {
   browserMode: 'whitelist',
   mentorPin: '1234',
   restartBrowsersOnApply: true,
+  allowStudentCustomization: true,
+  syncRealDesktop: true,
+  theme: { ...DEFAULT_LAUNCHER_THEME },
   apps: [
     { id: 'app_scratch', name: 'Scratch 3', target: 'Scratch', allowed: true },
     { id: 'app_vscode', name: 'VS Code', target: 'Code.exe', allowed: true },
@@ -209,7 +270,6 @@ export const DEFAULT_LAUNCHER_CONFIG: LauncherConfig = {
   sites: [
     { id: 'site_scratch', name: 'Scratch Online', url: 'https://scratch.mit.edu', domain: 'scratch.mit.edu', allowed: true },
     { id: 'site_figma', name: 'Figma', url: 'https://www.figma.com', domain: 'figma.com', allowed: true },
-    { id: 'site_kiberone', name: 'KIBERone', url: 'https://kiber-one.com', domain: 'kiber-one.com', allowed: true },
     { id: 'site_tinkercad', name: 'Tinkercad', url: 'https://www.tinkercad.com', domain: 'tinkercad.com', allowed: false },
     { id: 'site_replit', name: 'Replit', url: 'https://replit.com', domain: 'replit.com', allowed: false },
     { id: 'site_stepik', name: 'Stepik', url: 'https://stepik.org', domain: 'stepik.org', allowed: false },
