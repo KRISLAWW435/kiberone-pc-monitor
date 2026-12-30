@@ -9,19 +9,15 @@ import {
   FolderOpen,
   HardDrive,
   Monitor,
-  Plus,
   RefreshCw,
   Shield,
   Terminal,
   UploadCloud,
 } from 'lucide-react';
 import {
-  CHASSIS_IMAGES,
   LOCATION_LABELS,
-  type ChassisType,
   type LaptopRecord,
   type LocationKey,
-  type PendingAgentReport,
   type SchoolSettings,
   type UsageStatus,
 } from '../types';
@@ -37,11 +33,11 @@ import {
   downloadTextFile,
 } from '../lib/psScripts';
 import { supportsDirectoryPicker } from '../lib/storage';
+import { HoverTooltip } from './HoverTooltip';
 
 interface UploadAgentViewProps {
   laptops: LaptopRecord[];
   settings: SchoolSettings | null;
-  pendingReports: PendingAgentReport[];
   syncingAgent: boolean;
   syncFolderPath: string;
   connectedFolderName: string;
@@ -52,7 +48,6 @@ interface UploadAgentViewProps {
   onDisconnectFolder: () => Promise<void>;
   onSaveDbToFolder: () => Promise<void>;
   onSyncAgent: () => Promise<void>;
-  onIgnorePending: (reportId: string) => void;
   onImportParsed: (params: {
     parsed: ParsedReportResult;
     locationKey: LocationKey;
@@ -61,16 +56,6 @@ interface UploadAgentViewProps {
     existingLaptopId?: string;
     identifyingMarks: string;
     source: 'upload' | 'agent';
-    activity?: PendingAgentReport['activity'];
-    pendingReportId?: string;
-  }) => Promise<void>;
-  onCreateManual: (params: {
-    code: string;
-    locationKey: LocationKey;
-    usageStatus: UsageStatus;
-    model: string;
-    chassisType: ChassisType;
-    identifyingMarks: string;
   }) => Promise<void>;
   onUpdateSettings: (updates: Partial<SchoolSettings>) => Promise<void>;
   onExportCsv: () => void;
@@ -83,7 +68,6 @@ interface UploadAgentViewProps {
 export function UploadAgentView({
   laptops,
   settings,
-  pendingReports,
   syncingAgent,
   syncFolderPath,
   connectedFolderName,
@@ -94,9 +78,7 @@ export function UploadAgentView({
   onDisconnectFolder,
   onSaveDbToFolder,
   onSyncAgent,
-  onIgnorePending,
   onImportParsed,
-  onCreateManual,
   onUpdateSettings,
   onExportCsv,
   onExportJson,
@@ -117,26 +99,33 @@ export function UploadAgentView({
   const [targetCode, setTargetCode] = useState(() => getNextLaptopCode(laptops.map((l) => l.code)));
   const [targetMarks, setTargetMarks] = useState('');
   const [saving, setSaving] = useState(false);
-  const [copiedCmd, setCopiedCmd] = useState(false);
+
+  const [scriptMode, setScriptMode] = useState<'agent' | 'once'>('agent');
+  const [copiedId, setCopiedId] = useState<'agent' | 'once' | null>(null);
   const [includeGoogleRemote, setIncludeGoogleRemote] = useState(false);
   const [includeScreenMonitor, setIncludeScreenMonitor] = useState(false);
   const canPickFolder = supportsDirectoryPicker();
 
-  // Manual form
-  const [manualOpen, setManualOpen] = useState(false);
-  const [manualCode, setManualCode] = useState(() => getNextLaptopCode(laptops.map((l) => l.code)));
-  const [manualLoc, setManualLoc] = useState<LocationKey>('pobeda');
-  const [manualUsage, setManualUsage] = useState<UsageStatus>('active');
-  const [manualModel, setManualModel] = useState('');
-  const [manualChassis, setManualChassis] = useState<ChassisType>('dark_office');
-  const [manualMarks, setManualMarks] = useState('');
-
-  // Whitelist editor
   const [whitelistInput, setWhitelistInput] = useState('');
 
   const matchingExisting = parsedPreview
-    ? laptops.find((l) => l.hostname && parsedPreview.hostname && l.hostname.toUpperCase() === parsedPreview.hostname.toUpperCase())
+    ? laptops.find(
+        (l) =>
+          l.hostname &&
+          parsedPreview.hostname &&
+          l.hostname.toUpperCase() === parsedPreview.hostname.toUpperCase(),
+      )
     : undefined;
+
+  const resetUploadState = () => {
+    setParsedPreview(null);
+    setReportText('');
+    setBatteryHtml('');
+    setReportFileName('');
+    setBatteryFileName('');
+    setTargetMarks('');
+    setTargetCode(getNextLaptopCode(laptops.map((l) => l.code)));
+  };
 
   const processFiles = async (files: FileList | File[]) => {
     let nextReport = reportText;
@@ -166,7 +155,11 @@ export function UploadAgentView({
         }
       }
 
-      if (lowerName.endsWith('.html') || lowerName.endsWith('.htm') || /BATTERY USAGE|DESIGN CAPACITY/i.test(content)) {
+      if (
+        lowerName.endsWith('.html') ||
+        lowerName.endsWith('.htm') ||
+        /BATTERY USAGE|DESIGN CAPACITY/i.test(content)
+      ) {
         nextBattery = content;
         nextBatteryName = file.name;
       } else {
@@ -182,7 +175,9 @@ export function UploadAgentView({
 
     const parsed = parseDiagnosticText(nextReport, nextBattery, settings?.whitelistApps);
     setParsedPreview(parsed);
-    const dup = laptops.find((l) => l.hostname && l.hostname.toUpperCase() === parsed.hostname.toUpperCase());
+    const dup = laptops.find(
+      (l) => l.hostname && l.hostname.toUpperCase() === parsed.hostname.toUpperCase(),
+    );
     setTargetCode(dup ? dup.code : getNextLaptopCode(laptops.map((l) => l.code)));
     if (dup) {
       setTargetLoc(dup.locationKey);
@@ -199,7 +194,10 @@ export function UploadAgentView({
       return;
     }
     if (!updateExisting && laptops.some((l) => l.code.toUpperCase() === code)) {
-      onNotify(`Номер ${code} уже занят. Выберите другой номер или обновите существующую запись.`, 'error');
+      onNotify(
+        `Номер ${code} уже занят. Выберите другой номер или обновите существующую запись.`,
+        'error',
+      );
       return;
     }
     setSaving(true);
@@ -225,64 +223,14 @@ export function UploadAgentView({
     }
   };
 
-  const handleAcceptPending = async (item: PendingAgentReport) => {
-    const parsed = parseDiagnosticText(item.reportText, item.batteryHtml, settings?.whitelistApps);
-    const dup = laptops.find((l) => l.hostname && l.hostname.toUpperCase() === item.hostname.toUpperCase());
-    setSaving(true);
-    try {
-      await onImportParsed({
-        parsed,
-        locationKey: dup ? dup.locationKey : targetLoc,
-        usageStatus: dup ? dup.usageStatus : 'active',
-        code: dup ? dup.code : getNextLaptopCode(laptops.map((l) => l.code)),
-        existingLaptopId: dup?.id,
-        identifyingMarks: dup?.identifyingMarks || '',
-        source: 'agent',
-        activity: item.activity,
-        pendingReportId: item.id,
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleManualSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = manualCode.trim().toUpperCase();
-    if (!code) {
-      onNotify('Введите номер ноутбука.', 'error');
-      return;
-    }
-    if (laptops.some((l) => l.code.toUpperCase() === code)) {
-      onNotify(`Номер ${code} уже существует.`, 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      await onCreateManual({
-        code,
-        locationKey: manualLoc,
-        usageStatus: manualUsage,
-        model: manualModel.trim() || 'Модель не указана',
-        chassisType: manualChassis,
-        identifyingMarks: manualMarks.trim(),
-      });
-      setManualModel('');
-      setManualMarks('');
-      setManualOpen(false);
-      setManualCode(getNextLaptopCode([...laptops.map((l) => l.code), code]));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const agentQuickCmd = `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Downloads\\KIBERone-Agent.ps1"`;
+  const diagQuickCmd = `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Downloads\\KIBERone-Diagnostic.ps1"`;
 
-  const copyCmd = (txt: string) => {
+  const copyCmd = (id: 'agent' | 'once', txt: string) => {
     navigator.clipboard?.writeText(txt);
-    setCopiedCmd(true);
-    setTimeout(() => setCopiedCmd(false), 1800);
-    onNotify('Скопировано в буфер обмена', 'success');
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1800);
+    onNotify('Команда скопирована', 'success');
   };
 
   const addWhitelist = async () => {
@@ -299,333 +247,344 @@ export function UploadAgentView({
   };
 
   return (
-    <div className="space-y-6 animate-fade-up">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold text-[#111827]">Агент и загрузка отчётов</h2>
-          <p className="text-sm text-[#64748B] mt-1">
-            Подключите бесплатную общую папку Google Диска или Яндекс.Диска, скачайте PowerShell-агент или перетащите готовые отчёты.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setManualCode(getNextLaptopCode(laptops.map((l) => l.code)));
-              setManualOpen((v) => !v);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-xl hover:bg-[#F8FAFC] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Создать вручную
-          </button>
-          <button
-            type="button"
-            onClick={connectedFolderName ? onSyncAgent : onConnectFolder}
-            disabled={syncingAgent}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-          >
+    <div className="space-y-4 animate-fade-up">
+      {/* Row 1: Compact Shared Folder Sync */}
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
+              <HardDrive className="w-4 h-4 text-[#2563EB] shrink-0" />
+              Общая папка синхронизации (KIBERone_Sync)
+            </h3>
+            <p className="text-xs text-[#64748B] mt-0.5">
+              {connectedFolderName
+                ? folderPermissionNeeded
+                  ? `Папка запомнена: ${connectedFolderName}. Нажмите «Подтвердить доступ», чтобы возобновить автообновление.`
+                  : `Подключена: ${connectedFolderName}${lastSyncAtIso ? ` · автообновление каждые 45 сек (посл. ${new Date(lastSyncAtIso).toLocaleTimeString('ru-RU')})` : ' · автообновление каждые 45 сек'}`
+                : 'Подключите папку Google Диска или Яндекс.Диска — отчёты будут приходить сами.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {connectedFolderName ? (
-              <RefreshCw className={`w-4 h-4 ${syncingAgent ? 'animate-spin' : ''}`} />
-            ) : (
-              <FolderOpen className="w-4 h-4" />
-            )}
-            {connectedFolderName
-              ? folderPermissionNeeded
-                ? 'Подтвердить доступ'
-                : 'Синхронизировать'
-              : 'Подключить папку'}
-          </button>
-        </div>
-      </div>
-
-      {/* Shared Cloud Folder Sync Panel (Google Drive / Yandex.Disk) */}
-      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="text-base font-semibold text-[#111827] flex items-center gap-2">
-              <HardDrive className="w-4 h-4 text-[#2563EB]" />
-              Общая папка синхронизации (Google Диск / Яндекс.Диск)
-            </h3>
-            <p className="text-xs text-[#64748B]">
-              100% бесплатно, без привязки карт и серверов. Установите «Google Диск для компьютера» (или Яндекс.Диск) и укажите одну общую папку <span className="font-mono">KIBERone_Sync</span> на ноутбуках и вашем ПК.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onConnectFolder}
-              disabled={!canPickFolder || syncingAgent}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg disabled:opacity-50 whitespace-nowrap ${
-                connectedFolderName
-                  ? 'bg-white border border-[#E5E7EB] text-[#111827] hover:bg-[#F8FAFC]'
-                  : 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
-              }`}
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-              {connectedFolderName ? 'Сменить папку' : 'Подключить папку синхронизации'}
-            </button>
-            {connectedFolderName && (
               <>
-                <button
-                  type="button"
-                  onClick={onSyncAgent}
-                  disabled={syncingAgent}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg disabled:opacity-60 whitespace-nowrap ${
-                    folderPermissionNeeded
-                      ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
-                      : 'bg-white border border-[#E5E7EB] text-[#111827] hover:bg-[#F8FAFC]'
-                  }`}
+                <HoverTooltip
+                  title={folderPermissionNeeded ? 'Доступ к папке' : 'Ручная проверка папки'}
+                  description="Сразу читает свежие отчёты, журнал активности и ответы команд. В обычной работе сайт делает это сам каждые 45 секунд."
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncingAgent ? 'animate-spin' : ''}`} />
-                  {folderPermissionNeeded ? 'Подтвердить доступ и обновить' : 'Синхронизировать сейчас'}
-                </button>
-                <button
-                  type="button"
-                  onClick={onSaveDbToFolder}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC] whitespace-nowrap"
+                  <button
+                    type="button"
+                    onClick={onSyncAgent}
+                    disabled={syncingAgent}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg disabled:opacity-60 whitespace-nowrap ${
+                      folderPermissionNeeded
+                        ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                        : 'bg-[#F3F4F6] text-[#111827] hover:bg-[#E5E7EB]'
+                    }`}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingAgent ? 'animate-spin' : ''}`} />
+                    {folderPermissionNeeded ? 'Подтвердить доступ' : 'Обновить сейчас'}
+                  </button>
+                </HoverTooltip>
+                <HoverTooltip
+                  title="Записать базу в общую папку"
+                  description="Сохраняет файл kiberone_db.json прямо в KIBERone_Sync, чтобы база подхватилась на другом рабочем компьютере."
                 >
-                  Сохранить базу в папку
-                </button>
-                <button
-                  type="button"
-                  onClick={onDisconnectFolder}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-[#64748B] hover:text-red-600 rounded-lg whitespace-nowrap"
+                  <button
+                    type="button"
+                    onClick={onSaveDbToFolder}
+                    className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC] whitespace-nowrap"
+                  >
+                    Сохранить базу
+                  </button>
+                </HoverTooltip>
+                <HoverTooltip
+                  title="Выбрать другую папку"
+                  description="Открывает выбор папки на компьютере, если перенесли KIBERone_Sync в другое место."
                 >
-                  Отключить
-                </button>
+                  <button
+                    type="button"
+                    onClick={onConnectFolder}
+                    disabled={!canPickFolder || syncingAgent}
+                    className="px-3 py-1.5 text-xs text-[#475569] hover:text-[#111827] rounded-lg whitespace-nowrap"
+                  >
+                    Сменить
+                  </button>
+                </HoverTooltip>
+                <HoverTooltip
+                  title="Отвязать папку от браузера"
+                  description="Прекращает чтение папки на этом ПК. Сами файлы на диске и локальные карточки останутся целы."
+                >
+                  <button
+                    type="button"
+                    onClick={onDisconnectFolder}
+                    className="px-2.5 py-1.5 text-xs text-[#64748B] hover:text-red-600 rounded-lg whitespace-nowrap"
+                  >
+                    Отключить
+                  </button>
+                </HoverTooltip>
               </>
+            ) : (
+              <HoverTooltip
+                title="Подключить общую папку"
+                description="Выберите на компьютере папку KIBERone_Sync из Google Диска или Яндекс.Диска для автоматического приёма отчётов."
+              >
+                <button
+                  type="button"
+                  onClick={onConnectFolder}
+                  disabled={!canPickFolder || syncingAgent}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] disabled:opacity-50 whitespace-nowrap"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  Подключить папку
+                </button>
+              </HoverTooltip>
             )}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-3 items-end pt-3 border-t border-[#F1F5F9]">
-          <label className="text-xs text-[#64748B] space-y-1.5">
-            <span>Путь к папке на ноутбуках (запишется в скачиваемый PowerShell-агент):</span>
-            <input
-              value={syncFolderPath}
-              onChange={(e) => onChangeSyncFolderPath(e.target.value)}
-              placeholder="G:\Мой диск\KIBERone_Sync"
-              className="w-full px-3 py-2 text-sm font-mono text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
-            />
-          </label>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onChangeSyncFolderPath('G:\\Мой диск\\KIBERone_Sync')}
-              className="px-3 py-2 text-xs font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg whitespace-nowrap"
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2.5 border-t border-[#F1F5F9]">
+          <span className="text-xs text-[#64748B] whitespace-nowrap shrink-0">Путь для агента:</span>
+          <input
+            value={syncFolderPath}
+            onChange={(e) => onChangeSyncFolderPath(e.target.value)}
+            placeholder="G:\Мой диск\KIBERone_Sync"
+            className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
+          />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <HoverTooltip
+              title="Путь Google Диска"
+              description="Подставляет стандартный путь «G:\\Мой диск\\KIBERone_Sync», который запишется в скачиваемый агент."
             >
-              Google Диск
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeSyncFolderPath('%USERPROFILE%\\YandexDisk\\KIBERone_Sync'.replace('%USERPROFILE%', '$env:USERPROFILE'))}
-              className="px-3 py-2 text-xs font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg whitespace-nowrap"
+              <button
+                type="button"
+                onClick={() => onChangeSyncFolderPath('G:\\Мой диск\\KIBERone_Sync')}
+                className="px-2.5 py-1.5 text-xs font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg whitespace-nowrap"
+              >
+                Google Диск
+              </button>
+            </HoverTooltip>
+            <HoverTooltip
+              title="Путь Яндекс.Диска"
+              description="Подставляет стандартный путь к папке KIBERone_Sync внутри папки Яндекс.Диска на детских ноутбуках."
             >
-              Яндекс.Диск
-            </button>
+              <button
+                type="button"
+                onClick={() => onChangeSyncFolderPath('$env:USERPROFILE\\YandexDisk\\KIBERone_Sync')}
+                className="px-2.5 py-1.5 text-xs font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg whitespace-nowrap"
+              >
+                Яндекс.Диск
+              </button>
+            </HoverTooltip>
           </div>
         </div>
-
-        <div className="text-xs text-[#475569] flex flex-wrap items-center justify-between gap-2">
-          <span>
-            {connectedFolderName
-              ? folderPermissionNeeded
-                ? `Папка запомнена: ${connectedFolderName}. После обновления страницы браузер просит 1 клик по кнопке «Подтвердить доступ и обновить».`
-                : `Подключена папка: ${connectedFolderName}${lastSyncAtIso ? ` · Обновлено ${new Date(lastSyncAtIso).toLocaleTimeString('ru-RU')}` : ''}`
-              : 'Папка пока не подключена — данные хранятся локально в этом браузере.'}
-          </span>
-          {!canPickFolder && (
-            <span className="text-[#D97706]">
-              Для выбора папки нужен Chrome или Edge. В других браузерах просто перетаскивайте файлы ниже.
-            </span>
-          )}
-        </div>
+        {!canPickFolder && (
+          <p className="text-xs text-[#D97706]">
+            Для автосинхронизации папки нужен Chrome или Edge. В других браузерах используйте загрузку файлов ниже.
+          </p>
+        )}
       </div>
 
-      {/* Google Remote Desktop Quick Access & Multi-Laptop Setup */}
-      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="text-base font-semibold text-[#111827] flex items-center gap-2">
-              <Monitor className="w-4 h-4 text-[#2563EB]" />
-              Удалённый рабочий стол Google (экраны всех ноутбуков)
-            </h3>
-            <p className="text-xs text-[#64748B]">
-              Подключайте сколько угодно школьных ноутбуков под один Google-аккаунт с общим ПИН-кодом. Все они будут в одном списке и открываются прямо в браузере.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <a
-              href="https://remotedesktop.google.com/access"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] whitespace-nowrap"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Открыть все экраны / настроить на этом ПК
-            </a>
-            <a
-              href="https://remotedesktop.google.com/headless"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC] whitespace-nowrap"
-              title="Выдаёт одноразовую команду для привязки ноутбука без входа в ваш Google-аккаунт на детском ПК"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Привязать ноутбук без входа в Google
-            </a>
-          </div>
-        </div>
-      </div>
+      {/* Row 2: Scripts (Agent vs One-time check) + Manual File Upload */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
+        {/* Left: Notebook Setup */}
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
+                <Terminal className="w-4 h-4 text-[#2563EB]" />
+                Скрипты для ноутбуков
+              </h3>
+              <div className="inline-flex items-center p-0.5 bg-[#F3F4F6] rounded-lg">
+                <HoverTooltip
+                  title="Постоянный фоновый агент"
+                  description="Ставится на школьный ноутбук один раз. Сам шлёт отчёты при старте Windows, следит за программами и выполняет команды с сайта."
+                >
+                  <button
+                    type="button"
+                    onClick={() => setScriptMode('agent')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      scriptMode === 'agent' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#64748B]'
+                    }`}
+                  >
+                    Фоновый агент
+                  </button>
+                </HoverTooltip>
+                <HoverTooltip
+                  title="Разовая проверка (без установки)"
+                  description="Для ноутбука без Google Диска и агента. Создаёт файлы на Рабочем столе, чтобы перетащить их на сайт вручную."
+                >
+                  <button
+                    type="button"
+                    onClick={() => setScriptMode('once')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      scriptMode === 'once' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#64748B]'
+                    }`}
+                  >
+                    Разовая проверка
+                  </button>
+                </HoverTooltip>
+              </div>
+            </div>
 
-      {/* Manual Creation Form */}
-      {manualOpen && (
-        <form onSubmit={handleManualSubmit} className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
-          <h3 className="text-base font-semibold text-[#111827]">Новая карточка ноутбука вручную</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <label className="text-xs text-[#64748B] space-y-1">
-              <span>Номер в школе</span>
-              <input
-                value={manualCode}
-                onChange={(e) => setManualCode(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
-                placeholder="NB-06"
-              />
-            </label>
-            <label className="text-xs text-[#64748B] space-y-1">
-              <span>Локация</span>
-              <select
-                value={manualLoc}
-                onChange={(e) => setManualLoc(e.target.value as LocationKey)}
-                className="w-full px-3 py-2 text-sm text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB] bg-white"
-              >
-                <option value="pobeda">Победа</option>
-                <option value="mongora">Монгора</option>
-              </select>
-            </label>
-            <label className="text-xs text-[#64748B] space-y-1">
-              <span>Статус использования</span>
-              <select
-                value={manualUsage}
-                onChange={(e) => setManualUsage(e.target.value as UsageStatus)}
-                className="w-full px-3 py-2 text-sm text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB] bg-white"
-              >
-                <option value="active">В работе</option>
-                <option value="reserve">В резерве</option>
-                <option value="repair">В ремонте</option>
-              </select>
-            </label>
-            <label className="text-xs text-[#64748B] space-y-1">
-              <span>Внешний вид (мини-фото)</span>
-              <select
-                value={manualChassis}
-                onChange={(e) => setManualChassis(e.target.value as ChassisType)}
-                className="w-full px-3 py-2 text-sm text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB] bg-white"
-              >
-                {Object.entries(CHASSIS_IMAGES).map(([key, meta]) => (
-                  <option key={key} value={key}>
-                    {meta.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="text-xs text-[#64748B] space-y-1">
-              <span>Модель</span>
-              <input
-                value={manualModel}
-                onChange={(e) => setManualModel(e.target.value)}
-                className="w-full px-3 py-2 text-sm text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
-                placeholder="Например, Lenovo IdeaPad 3"
-              />
-            </label>
-            <label className="text-xs text-[#64748B] space-y-1">
-              <span>Особые приметы (чтобы найти в классе)</span>
-              <input
-                value={manualMarks}
-                onChange={(e) => setManualMarks(e.target.value)}
-                className="w-full px-3 py-2 text-sm text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
-                placeholder="Белая изолента на зарядке, наклейка кота"
-              />
-            </label>
-          </div>
-          <div className="flex items-center gap-2 pt-1">
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2 text-sm font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] disabled:opacity-60"
-            >
-              Создать карточку
-            </button>
-            <button
-              type="button"
-              onClick={() => setManualOpen(false)}
-              className="px-4 py-2 text-sm text-[#64748B] hover:text-[#111827]"
-            >
-              Отмена
-            </button>
-          </div>
-        </form>
-      )}
+            {scriptMode === 'agent' ? (
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-xs text-[#64748B] leading-relaxed">
+                    Основной вариант для школьных ноутбуков. Ставится один раз: тихо работает в фоне без мигающих окон, отправляет полный отчёт при запуске Windows и по кнопке с сайта.
+                  </p>
+                  <HoverTooltip
+                    title="Скачать KIBERone-Agent.ps1"
+                    description="Готовый скрипт с вашим путём папки синхронизации. Запустите его 1 раз на детском ноутбуке командой ниже."
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        downloadTextFile(
+                          'KIBERone-Agent.ps1',
+                          buildFolderAgentPs1(
+                            syncFolderPath,
+                            includeGoogleRemote,
+                            includeScreenMonitor,
+                          ),
+                        );
+                        onNotify('Агент скачан', 'success');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Скачать агент
+                    </button>
+                  </HoverTooltip>
+                </div>
 
-      {/* Pending Remote Agent Reports */}
-      {pendingReports.length > 0 && (
-        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-blue-900">
-              Новые отчёты от удалённого агента ({pendingReports.length})
-            </h3>
-            <span className="text-xs text-blue-700">Нажмите «Принять», чтобы сохранить в базу</span>
-          </div>
-          <div className="divide-y divide-blue-200/70">
-            {pendingReports.map((item) => {
-              const dup = laptops.find((l) => l.hostname.toUpperCase() === item.hostname.toUpperCase());
-              return (
-                <div key={item.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm">
-                  <div>
-                    <span className="font-mono font-semibold text-[#111827]">{item.hostname}</span>
-                    <span className="text-xs text-[#475569] ml-2">
-                      {dup ? `Обновит ${dup.code} (${LOCATION_LABELS[dup.locationKey]})` : 'Новый ноутбук'}
-                      {' · '}
-                      {new Date(item.receivedAtIso).toLocaleString('ru-RU')}
+                <div className="space-y-2 pt-2 border-t border-[#F1F5F9]">
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeGoogleRemote}
+                      onChange={(e) => setIncludeGoogleRemote(e.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 accent-[#2563EB]"
+                    />
+                    <span className="text-xs text-[#475569]">
+                      Установить службу Удалённого рабочего стола Google при первом запуске
                     </span>
+                  </label>
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeScreenMonitor}
+                      onChange={(e) => setIncludeScreenMonitor(e.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 accent-[#2563EB]"
+                    />
+                    <span className="text-xs text-[#475569]">
+                      Скриншоты экрана (необязательно; антивирус может ругаться без исключения папки)
+                    </span>
+                  </label>
+                </div>
+
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                    <span>Запустите один раз на ноутбуке от администратора:</span>
+                    <button
+                      type="button"
+                      onClick={() => copyCmd('agent', agentQuickCmd)}
+                      className="inline-flex items-center gap-1 text-[#2563EB] hover:underline"
+                    >
+                      {copiedId === 'agent' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedId === 'agent' ? 'Скопировано' : 'Копировать'}
+                    </button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => handleAcceptPending(item)}
-                      className="px-3.5 py-1.5 bg-[#2563EB] text-white text-xs font-medium rounded-lg hover:bg-[#1D4ED8] disabled:opacity-60"
-                    >
-                      Принять в базу
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onIgnorePending(item.id)}
-                      className="px-2.5 py-1.5 text-xs text-[#64748B] hover:text-[#111827]"
-                    >
-                      Скрыть
-                    </button>
+                  <div className="px-3 py-2 rounded-lg bg-[#111827] text-slate-100 font-mono text-[11px] overflow-x-auto whitespace-nowrap">
+                    {agentQuickCmd}
                   </div>
                 </div>
-              );
-            })}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-xs text-[#64748B] leading-relaxed">
+                    Нужна, <strong>только если агент НЕ установлен</strong> — например, быстро проверить чужой или новый ноутбук с флешки без Google Диска.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadTextFile('KIBERone-Diagnostic.ps1', buildDiagnosticPs1());
+                      onNotify('Скрипт разовой проверки скачан', 'success');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F3F4F6] whitespace-nowrap shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Скачать .ps1
+                  </button>
+                </div>
+
+                <ol className="text-xs text-[#475569] space-y-1.5 list-decimal list-inside pt-2 border-t border-[#F1F5F9]">
+                  <li>Скачайте скрипт и запустите его на ноутбуке командой ниже:</li>
+                  <li>
+                    На Рабочем столе появятся <span className="font-mono">report_*.txt</span> и{' '}
+                    <span className="font-mono">battery_report.html</span>.
+                  </li>
+                  <li>Перетащите оба файла в окно справа («Загрузка отчёта вручную»).</li>
+                </ol>
+
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                    <span>Команда запуска разовой проверки:</span>
+                    <button
+                      type="button"
+                      onClick={() => copyCmd('once', diagQuickCmd)}
+                      className="inline-flex items-center gap-1 text-[#2563EB] hover:underline"
+                    >
+                      {copiedId === 'once' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedId === 'once' ? 'Скопировано' : 'Копировать'}
+                    </button>
+                  </div>
+                  <div className="px-3 py-2 rounded-lg bg-[#111827] text-slate-100 font-mono text-[11px] overflow-x-auto whitespace-nowrap">
+                    {diagQuickCmd}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Compact Google Remote Desktop Links */}
+          <div className="pt-3 border-t border-[#F1F5F9] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-[#64748B] inline-flex items-center gap-1.5">
+              <Monitor className="w-3.5 h-3.5 text-[#2563EB]" />
+              Google Remote Desktop:
+            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href="https://remotedesktop.google.com/access"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[#2563EB] hover:underline font-medium"
+              >
+                Все экраны
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href="https://remotedesktop.google.com/headless"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[#475569] hover:text-[#111827]"
+                title="Одноразовая команда для привязки ноутбука без входа в ваш Google-аккаунт"
+              >
+                Привязать без входа
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
           </div>
         </div>
-      )}
 
-      {/* Upload Drop Zone */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
-        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 flex flex-col">
-          <h3 className="text-base font-semibold text-[#111827] mb-1 flex items-center gap-2">
+        {/* Right: Manual Report Upload */}
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 flex flex-col">
+          <h3 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
             <UploadCloud className="w-4 h-4 text-[#2563EB]" />
-            Загрузка файлов диагностики
+            Загрузка отчёта вручную
           </h3>
-          <p className="text-xs text-[#64748B] mb-4">
-            Перетащите <span className="font-mono">report_*.txt</span>,{' '}
-            <span className="font-mono">battery_report.html</span> или JSON-отчёт из папки <span className="font-mono">reports/</span>. Поддерживаются UTF-8, UTF-16 и Windows-1251.
+          <p className="text-xs text-[#64748B] mt-1 mb-3">
+            Только для файлов от разовой проверки (или резервного <span className="font-mono">.json</span>). Если на ноутбуке стоит фоновый агент — сюда ничего грузить не нужно.
           </p>
 
           <div
@@ -642,16 +601,26 @@ export function UploadAgentView({
             onClick={() => fileRef.current?.click()}
             role="button"
             tabIndex={0}
-            className={`border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer ${
-              dragActive ? 'border-[#2563EB] bg-blue-50/50' : 'border-[#CBD5E1] hover:border-[#2563EB] hover:bg-[#F8FAFC]'
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fileRef.current?.click();
+              }
+            }}
+            className={`flex-1 min-h-[140px] flex flex-col items-center justify-center border-2 border-dashed rounded-xl p-5 text-center transition-colors cursor-pointer ${
+              dragActive
+                ? 'border-[#2563EB] bg-blue-50/50'
+                : 'border-[#CBD5E1] hover:border-[#2563EB] hover:bg-[#F8FAFC]'
             }`}
           >
-            <FileUp className="w-8 h-8 mx-auto text-[#64748B] mb-2" />
-            <div className="text-sm font-medium text-[#111827]">Перетащите файлы сюда или нажмите для выбора</div>
+            <FileUp className="w-7 h-7 text-[#64748B] mb-2" />
+            <div className="text-sm font-medium text-[#111827]">
+              Перетащите файлы сюда или нажмите для выбора
+            </div>
             <div className="text-xs text-[#64748B] mt-1">
               {reportFileName || batteryFileName
                 ? `Выбрано: ${[reportFileName, batteryFileName].filter(Boolean).join(', ')}`
-                : 'Можно выбрать оба отчёта сразу'}
+                : 'report_*.txt + battery_report.html (или .json)'}
             </div>
             <input
               ref={fileRef}
@@ -667,48 +636,53 @@ export function UploadAgentView({
           </div>
 
           {parsedPreview && (
-            <div className="mt-5 pt-5 border-t border-[#E5E7EB] space-y-4">
-              <div className="text-sm">
-                <div className="font-semibold text-[#111827]">
+            <div className="mt-4 pt-4 border-t border-[#E5E7EB] space-y-3">
+              <div className="text-xs space-y-1">
+                <div className="font-semibold text-[#111827] text-sm">
                   Распознан ПК: <span className="font-mono">{parsedPreview.hostname}</span>
                 </div>
-                <div className="text-xs text-[#64748B] mt-0.5">
-                  {parsedPreview.model} · ОЗУ {parsedPreview.ramGb} ГБ · Свободно {parsedPreview.ssdFreeGb} ГБ · Износ АКБ{' '}
-                  {parsedPreview.batteryWearPct}%
+                <div className="text-[#64748B]">
+                  {parsedPreview.model} · ОЗУ {parsedPreview.ramGb} ГБ · SSD свободно{' '}
+                  {parsedPreview.ssdFreeGb} ГБ · Износ АКБ {parsedPreview.batteryWearPct}%
                 </div>
+                {!reportText && batteryHtml && (
+                  <div className="text-[#D97706]">
+                    Загружен только файл батареи — добавьте <span className="font-mono">report_*.txt</span> для полных данных.
+                  </div>
+                )}
                 {matchingExisting && (
-                  <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                    Найдено совпадение по имени ПК: <strong>{matchingExisting.code}</strong> ({LOCATION_LABELS[matchingExisting.locationKey]}). Вы можете обновить его запись без создания дубликата.
+                  <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                    Совпадение с <strong>{matchingExisting.code}</strong> ({LOCATION_LABELS[matchingExisting.locationKey]}).
                   </div>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="text-xs text-[#64748B] space-y-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <label className="text-[11px] text-[#64748B] space-y-1">
                   <span>Номер</span>
                   <input
                     value={targetCode}
                     onChange={(e) => setTargetCode(e.target.value)}
-                    className="w-full px-3 py-1.5 text-sm font-mono border border-[#E5E7EB] rounded-lg"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono text-[#111827] border border-[#E5E7EB] rounded-lg"
                   />
                 </label>
-                <label className="text-xs text-[#64748B] space-y-1">
+                <label className="text-[11px] text-[#64748B] space-y-1">
                   <span>Локация</span>
                   <select
                     value={targetLoc}
                     onChange={(e) => setTargetLoc(e.target.value as LocationKey)}
-                    className="w-full px-3 py-1.5 text-sm border border-[#E5E7EB] rounded-lg bg-white"
+                    className="w-full px-2.5 py-1.5 text-xs text-[#111827] border border-[#E5E7EB] rounded-lg bg-white"
                   >
                     <option value="pobeda">Победа</option>
                     <option value="mongora">Монгора</option>
                   </select>
                 </label>
-                <label className="text-xs text-[#64748B] space-y-1">
+                <label className="text-[11px] text-[#64748B] space-y-1">
                   <span>Статус</span>
                   <select
                     value={targetUsage}
                     onChange={(e) => setTargetUsage(e.target.value as UsageStatus)}
-                    className="w-full px-3 py-1.5 text-sm border border-[#E5E7EB] rounded-lg bg-white"
+                    className="w-full px-2.5 py-1.5 text-xs text-[#111827] border border-[#E5E7EB] rounded-lg bg-white"
                   >
                     <option value="active">В работе</option>
                     <option value="reserve">В резерве</option>
@@ -723,7 +697,7 @@ export function UploadAgentView({
                     type="button"
                     disabled={saving}
                     onClick={() => handleConfirmImport(true)}
-                    className="px-4 py-2 bg-[#2563EB] text-white text-xs font-medium rounded-lg hover:bg-[#1D4ED8] disabled:opacity-60"
+                    className="px-3.5 py-1.5 bg-[#2563EB] text-white text-xs font-medium rounded-lg hover:bg-[#1D4ED8] disabled:opacity-60"
                   >
                     Обновить {matchingExisting.code}
                   </button>
@@ -732,18 +706,18 @@ export function UploadAgentView({
                   type="button"
                   disabled={saving}
                   onClick={() => handleConfirmImport(false)}
-                  className={`px-4 py-2 text-xs font-medium rounded-lg disabled:opacity-60 ${
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-lg disabled:opacity-60 ${
                     matchingExisting
                       ? 'bg-white border border-[#E5E7EB] text-[#111827] hover:bg-[#F8FAFC]'
                       : 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
                   }`}
                 >
-                  {matchingExisting ? 'Создать новую запись' : `Добавить как ${targetCode}`}
+                  {matchingExisting ? 'Создать новый' : `Добавить как ${targetCode}`}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setParsedPreview(null)}
-                  className="px-3 py-2 text-xs text-[#64748B] hover:text-[#111827]"
+                  onClick={resetUploadState}
+                  className="px-2.5 py-1.5 text-xs text-[#64748B] hover:text-[#111827]"
                 >
                   Сбросить
                 </button>
@@ -751,256 +725,153 @@ export function UploadAgentView({
             </div>
           )}
         </div>
-
-        {/* PowerShell scripts & Agent Setup */}
-        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 flex flex-col justify-between space-y-5">
-          <div>
-            <h3 className="text-base font-semibold text-[#111827] mb-1 flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-[#2563EB]" />
-              PowerShell-скрипты и удалённый агент
-            </h3>
-            <p className="text-xs text-[#64748B] mb-4">
-              Полностью бесплатно и работает без сервера: скрипт сам кладёт отчёты в папку <span className="font-mono">KIBERone_Sync/reports</span> и забирает команды из <span className="font-mono">commands/</span>.
-            </p>
-
-            <div className="space-y-3">
-              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-[#111827]">1. Разовая диагностика</div>
-                  <div className="text-xs text-[#64748B]">
-                    Создаст <span className="font-mono">report_*.txt</span> и <span className="font-mono">battery_report.html</span> на Рабочем столе
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    downloadTextFile('KIBERone-Diagnostic.ps1', buildDiagnosticPs1());
-                    onNotify('Скрипт разовой диагностики скачан', 'success');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F3F4F6] whitespace-nowrap shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Скачать .ps1
-                </button>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-[#111827]">2. Фоновый агент для общей папки</div>
-                    <div className="text-xs text-[#64748B]">
-                      {includeScreenMonitor
-                        ? 'Тихо работает в фоне (окно не мигает): полный отчёт о железе — 1 раз при включении Windows или по кнопке с сайта; программы, сайты и скриншоты — раз в минуту'
-                        : 'Тихо работает в фоне (окно не мигает): полный отчёт о железе — 1 раз при включении Windows или по кнопке с сайта; программы, сайты и команды — раз в минуту (безопасно для антивируса)'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      downloadTextFile(
-                        'KIBERone-Agent.ps1',
-                        buildFolderAgentPs1(
-                          syncFolderPath,
-                          includeGoogleRemote,
-                          includeScreenMonitor,
-                        ),
-                      );
-                      onNotify('Агент для общей папки скачан', 'success');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Скачать агент
-                  </button>
-                </div>
-                <label className="flex items-start gap-2.5 pt-2.5 border-t border-[#E5E7EB] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeScreenMonitor}
-                    onChange={(e) => setIncludeScreenMonitor(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-[#2563EB]"
-                  />
-                  <span className="text-xs text-[#475569] leading-snug">
-                    <span className="font-medium text-[#111827]">Включить скриншоты экрана (необязательно)</span> — стандартный антивирус Windows иногда ложно блокирует скрипты со снятием экрана. Если нужно смотреть картинку — используйте только при добавленной папке <span className="font-mono">C:\ProgramData\KIBERoneAgent</span> в исключения Windows Security.
-                  </span>
-                </label>
-                <label className="flex items-start gap-2.5 pt-2 border-t border-[#F1F5F9] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeGoogleRemote}
-                    onChange={(e) => setIncludeGoogleRemote(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-[#2563EB]"
-                  />
-                  <span className="text-xs text-[#475569] leading-snug">
-                    <span className="font-medium text-[#111827]">Установить службу Удалённого рабочего стола Google</span> автоматически при первом запуске (официальный установщик Google). После этого на новом ноутбуке останется только нажать «Включить» на{' '}
-                    <a
-                      href="https://remotedesktop.google.com/access"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-[#2563EB] hover:underline"
-                    >
-                      remotedesktop.google.com/access
-                    </a>
-                    .
-                  </span>
-                </label>
-              </div>
-            </div>
-
-            <div className="mt-4 space-y-2">
-              <div className="flex items-center justify-between text-xs text-[#64748B] pt-1">
-                <span>Команда первого запуска на ноутбуке (от администратора):</span>
-                <button
-                  type="button"
-                  onClick={() => copyCmd(agentQuickCmd)}
-                  className="inline-flex items-center gap-1 text-[#2563EB] hover:underline"
-                >
-                  {copiedCmd ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  {copiedCmd ? 'Скопировано' : 'Копировать'}
-                </button>
-              </div>
-              <div className="px-3 py-2 rounded-lg bg-[#111827] text-slate-100 font-mono text-[11px] overflow-x-auto whitespace-nowrap">
-                {agentQuickCmd}
-              </div>
-            </div>
-          </div>
-
-          <p className="text-[11px] text-[#64748B]">
-            Важно: на ноутбуках должен быть установлен и запущен Google Диск или Яндекс.Диск с доступом к той же папке <span className="font-mono">KIBERone_Sync</span>. Команды ждут в папке и выполняются после включения ноутбука.
-          </p>
-        </div>
       </div>
 
-      {/* Auto-remediation & Whitelist Settings */}
-      {settings && (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
-            <h3 className="text-base font-semibold text-[#111827] flex items-center gap-2">
-              <Shield className="w-4 h-4 text-[#2563EB]" />
-              Правила авто-устранения (безопасные)
-            </h3>
-            <p className="text-xs text-[#64748B]">
-              При включении агент автоматически ставит безопасную команду, когда находит соответствующую проблему.
-            </p>
-            <div className="space-y-3 pt-1">
-              <label className="flex items-start justify-between gap-4 cursor-pointer">
-                <div>
-                  <div className="text-sm font-medium text-[#111827]">Автоочистка TEMP и корзины</div>
-                  <div className="text-xs text-[#64748B]">Если свободно на SSD меньше {settings.diskWarnGb} ГБ</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.autoCleanTemp}
-                  onChange={(e) => onUpdateSettings({ autoCleanTemp: e.target.checked })}
-                  className="mt-1 h-4 w-4 accent-[#2563EB]"
-                />
-              </label>
-              <label className="flex items-start justify-between gap-4 cursor-pointer">
-                <div>
-                  <div className="text-sm font-medium text-[#111827]">Автопроверка Windows Defender</div>
-                  <div className="text-xs text-[#64748B]">Если обнаружены подозрительные файлы или выключена защита</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.autoDefenderScan}
-                  onChange={(e) => onUpdateSettings({ autoDefenderScan: e.target.checked })}
-                  className="mt-1 h-4 w-4 accent-[#2563EB]"
-                />
-              </label>
-              <label className="flex items-start justify-between gap-4 cursor-pointer">
-                <div>
-                  <div className="text-sm font-medium text-[#111827]">Запрашивать отчёт при выходе на связь</div>
-                  <div className="text-xs text-[#64748B]">Обновляет состояние ноутбука, когда его включают перед уроком</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.autoRefreshOnConnect}
-                  onChange={(e) => onUpdateSettings({ autoRefreshOnConnect: e.target.checked })}
-                  className="mt-1 h-4 w-4 accent-[#2563EB]"
-                />
-              </label>
-            </div>
-          </div>
-
-          <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
-            <div>
-              <h3 className="text-base font-semibold text-[#111827]">Белый список рабочих программ</h3>
-              <p className="text-xs text-[#64748B] mt-0.5">
-                Эти программы отмечаются как «Рабочий VPN для ИИ / учебный инструмент», а не как угроза.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {settings.whitelistApps.map((appName) => (
-                <span
-                  key={appName}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium bg-[#F3F4F6] text-[#111827] rounded-lg"
+      {/* Row 3: Compact Settings & Backups */}
+      <div className="grid grid-cols-1 xl:grid-cols-[1.3fr_1fr] gap-4">
+        {settings && (
+          <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2.5">
+                <h3 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-[#2563EB]" />
+                  Авто-правила
+                </h3>
+                <HoverTooltip
+                  title="Автоочистка временных файлов"
+                  description="Если в новом отчёте на диске меньше 25 ГБ, сайт сам отправит агенту команду очистить TEMP и корзину — ничего нажимать не нужно."
+                  className="block w-full"
                 >
-                  {appName}
-                  <button
-                    type="button"
-                    onClick={() => removeWhitelist(appName)}
-                    className="text-[#64748B] hover:text-red-600"
-                    title="Убрать из белого списка"
+                  <label className="flex items-start justify-between gap-3 cursor-pointer w-full">
+                    <span className="text-xs text-[#334155]">
+                      Очистка TEMP, если на SSD меньше {settings.diskWarnGb} ГБ
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={settings.autoCleanTemp}
+                      onChange={(e) => onUpdateSettings({ autoCleanTemp: e.target.checked })}
+                      className="mt-0.5 h-4 w-4 accent-[#2563EB] shrink-0"
+                    />
+                  </label>
+                </HoverTooltip>
+                <HoverTooltip
+                  title="Автопроверка антивирусом"
+                  description="Если в отчёте видно, что Windows Defender отключён, сайт автоматически поставит ноутбуку быструю антивирусную проверку."
+                  className="block w-full"
+                >
+                  <label className="flex items-start justify-between gap-3 cursor-pointer w-full">
+                    <span className="text-xs text-[#334155]">
+                      Проверка Defender, если защита отключена
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={settings.autoDefenderScan}
+                      onChange={(e) => onUpdateSettings({ autoDefenderScan: e.target.checked })}
+                      className="mt-0.5 h-4 w-4 accent-[#2563EB] shrink-0"
+                    />
+                  </label>
+                </HoverTooltip>
+              </div>
+
+              <div className="space-y-2.5 sm:border-l sm:border-[#F1F5F9] sm:pl-4">
+                <HoverTooltip
+                  title="Разрешённые программы"
+                  description="Программы из этого списка (например, рабочий VPN для ИИ) не считаются угрозой или игрой при анализе отчёта."
+                  className="inline-flex"
+                >
+                  <h3 className="text-sm font-semibold text-[#111827] cursor-help">Белый список программ</h3>
+                </HoverTooltip>
+                <div className="flex flex-wrap gap-1.5">
+                  {settings.whitelistApps.map((appName) => (
+                    <span
+                      key={appName}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-[#F3F4F6] text-[#111827] rounded-md"
+                    >
+                      {appName}
+                      <button
+                        type="button"
+                        onClick={() => removeWhitelist(appName)}
+                        className="text-[#64748B] hover:text-red-600"
+                        title="Убрать"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={whitelistInput}
+                    onChange={(e) => setWhitelistInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && addWhitelist()}
+                    placeholder="Добавить (напр. AmneziaVPN)"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                  />
+                  <HoverTooltip
+                    title="Добавить в белый список"
+                    description="Добавит введённую программу в список разрешённых учебных инструментов."
                   >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                value={whitelistInput}
-                onChange={(e) => setWhitelistInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && addWhitelist()}
-                placeholder="Добавить программу (например, AmneziaVPN)"
-                className="flex-1 px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
-              />
-              <button
-                type="button"
-                onClick={addWhitelist}
-                className="px-3.5 py-2 text-sm font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg transition-colors"
-              >
-                Добавить
-              </button>
+                    <button
+                      type="button"
+                      onClick={addWhitelist}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg whitespace-nowrap"
+                    >
+                      +
+                    </button>
+                  </HoverTooltip>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Backup / Export / Demo */}
-      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 flex flex-col justify-between gap-3">
           <div>
-            <h3 className="text-base font-semibold text-[#111827] flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
               <Database className="w-4 h-4 text-[#2563EB]" />
-              Экспорт, бэкапы и демо-данные
+              Экспорт и резервные копии
             </h3>
             <p className="text-xs text-[#64748B] mt-0.5">
-              Выгрузка таблицы для Excel (UTF-8 BOM), полный JSON-бэкап базы или загрузка тестового парка (включая KIBER-BDM7RCE как NB-01).
+              Наведите на кнопку, чтобы посмотреть, для чего она и как работает.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onExportCsv}
-              className="px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC]"
+          <div className="flex flex-wrap items-center gap-2">
+            <HoverTooltip
+              title="Excel (CSV) — таблица для отчётности"
+              description="Скачивает таблицу со всеми ноутбуками, локациями, состоянием и характеристиками. Открывается в Excel и Google Таблицах; обратно на сайт не загружается."
             >
-              Экспорт CSV (Excel)
-            </button>
-            <button
-              type="button"
-              onClick={onExportJson}
-              className="px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC]"
+              <button
+                type="button"
+                onClick={onExportCsv}
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC]"
+              >
+                Excel (CSV)
+              </button>
+            </HoverTooltip>
+            <HoverTooltip
+              title="Бэкап JSON — полная копия базы"
+              description="Сохраняет в файл все карточки, фото, заметки, настройки и историю. Делайте раз в неделю или перед переездом сайта на другой ПК."
             >
-              Бэкап JSON
-            </button>
-            <button
-              type="button"
-              onClick={() => jsonRef.current?.click()}
-              className="px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC]"
+              <button
+                type="button"
+                onClick={onExportJson}
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC]"
+              >
+                Бэкап JSON
+              </button>
+            </HoverTooltip>
+            <HoverTooltip
+              title="Импорт JSON — восстановление базы"
+              description="Загружает обратно файл, ранее скачанный кнопкой «Бэкап JSON», и восстанавливает карточки. Отчёты разовой проверки сюда загружать не нужно."
             >
-              Импорт JSON
-            </button>
+              <button
+                type="button"
+                onClick={() => jsonRef.current?.click()}
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-lg hover:bg-[#F8FAFC]"
+              >
+                Импорт JSON
+              </button>
+            </HoverTooltip>
             <input
               ref={jsonRef}
               type="file"
@@ -1012,13 +883,18 @@ export function UploadAgentView({
                 e.target.value = '';
               }}
             />
-            <button
-              type="button"
-              onClick={onLoadDemo}
-              className="px-3.5 py-2 text-xs font-medium bg-[#111827] text-white rounded-lg hover:bg-[#1E293B]"
+            <HoverTooltip
+              title="Демо-парк — тестовые ноутбуки"
+              description="Добавляет вымышленные ноутбуки для примера, если база ещё пустая. Когда вы уже ведёте реальные ноутбуки школы, нажимать её не нужно."
             >
-              Загрузить демо-парк
-            </button>
+              <button
+                type="button"
+                onClick={onLoadDemo}
+                className="px-3 py-1.5 text-xs font-medium bg-[#111827] text-white rounded-lg hover:bg-[#1E293B]"
+              >
+                Демо-парк
+              </button>
+            </HoverTooltip>
           </div>
         </div>
       </div>

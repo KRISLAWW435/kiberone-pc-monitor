@@ -107,7 +107,7 @@ export function MonitoringView({
             hostname: frame.hostname,
             chassisType: 'dark_office',
             identifyingMarks: '',
-            model: 'Новый ПК (ещё не принят в базу)',
+            model: 'Новый ПК (ожидает первого отчёта)',
             os: '',
             cpu: '',
             gpu: '',
@@ -410,7 +410,7 @@ export function MonitoringView({
                       <div className="text-[11px] text-slate-400 max-w-[230px] leading-snug">
                         {laptop.hostname
                           ? 'Обновите агент на этом ноутбуке (раз в 1 мин) и дождитесь синхронизации'
-                          : 'Имя ПК ещё не привязано — примите отчёт агента'}
+                          : 'Имя ПК ещё не привязано к карточке'}
                       </div>
                     </div>
                   )}

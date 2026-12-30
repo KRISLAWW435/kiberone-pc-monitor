@@ -51,6 +51,7 @@ import {
   type SubsystemDiagnostic,
 } from '../lib/diagnostics';
 import { compressImageFileToDataUrl } from '../lib/storage';
+import { HoverTooltip } from './HoverTooltip';
 
 interface LaptopDetailPageProps {
   laptop: LaptopRecord;
@@ -791,33 +792,46 @@ export function LaptopDetailPage({
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={runningCmd !== null || !laptop.hostname}
-                  onClick={() => handleCommand('collect_report_now')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-xl hover:bg-[#F8FAFC] disabled:opacity-50 whitespace-nowrap"
-                  title={
+                <HoverTooltip
+                  title="Запросить свежий отчёт"
+                  description={
                     laptop.hostname
-                      ? 'Поставит агенту задачу заново проверить железо, батарею и ошибки (после синхронизации папки)'
-                      : 'Сначала привяжите имя ПК (примите первый отчёт от агента)'
+                      ? 'Отправит агенту на ноутбуке задачу заново проверить батарею, диск и ошибки прямо сейчас (обновится автоматически).'
+                      : 'Заработает автоматически, как только агент ноутбука отправит первый отчёт в общую папку.'
                   }
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${runningCmd === 'collect_report_now' ? 'animate-spin' : ''}`} />
-                  {runningCmd === 'collect_report_now' ? 'Запрашиваем...' : 'Запросить свежий отчёт'}
-                </button>
-                <a
-                  href={
-                    laptop.googleRemoteUrl && /^https?:\/\//i.test(laptop.googleRemoteUrl)
-                      ? laptop.googleRemoteUrl
-                      : 'https://remotedesktop.google.com/access'
+                  <button
+                    type="button"
+                    disabled={runningCmd !== null || !laptop.hostname}
+                    onClick={() => handleCommand('collect_report_now')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] text-[#111827] rounded-xl hover:bg-[#F8FAFC] disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${runningCmd === 'collect_report_now' ? 'animate-spin' : ''}`} />
+                    {runningCmd === 'collect_report_now' ? 'Запрашиваем...' : 'Запросить свежий отчёт'}
+                  </button>
+                </HoverTooltip>
+                <HoverTooltip
+                  title="Удалённый рабочий стол Google"
+                  description={
+                    laptop.googleRemoteUrl
+                      ? 'Сразу откроет экран этого ноутбука в новой вкладке браузера.'
+                      : 'Откроет список всех ноутбуков в Google Remote Desktop — выберите нужный компьютер для подключения.'
                   }
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] whitespace-nowrap"
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  {laptop.googleRemoteUrl ? 'Открыть экран (Google)' : 'Экраны Google'}
-                </a>
+                  <a
+                    href={
+                      laptop.googleRemoteUrl && /^https?:\/\//i.test(laptop.googleRemoteUrl)
+                        ? laptop.googleRemoteUrl
+                        : 'https://remotedesktop.google.com/access'
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    {laptop.googleRemoteUrl ? 'Открыть экран (Google)' : 'Экраны Google'}
+                  </a>
+                </HoverTooltip>
               </div>
             </div>
           </div>

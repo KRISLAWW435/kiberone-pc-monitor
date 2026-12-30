@@ -52,6 +52,8 @@ import {
   evaluateHealthAndAdvice,
   exportLaptopsCsv,
   getDemoSeedData,
+  getNextLaptopCode,
+  parseDiagnosticText,
   type ParsedReportResult,
   type SubsystemDiagnostic,
 } from './lib/diagnostics';
@@ -75,6 +77,7 @@ import {
   type SyncActivityEntry,
 } from './lib/storage';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { HoverTooltip } from './components/HoverTooltip';
 import { LaptopImage } from './components/LaptopImage';
 import { LaptopDetailPage } from './components/LaptopDetailPage';
 import { LocationsView } from './components/LocationsView';
@@ -101,7 +104,6 @@ interface ToastState {
 }
 
 const IGNORED_REPORTS_KEY = 'kiberone_ignored_reports_v1';
-const PENDING_REPORTS_KEY = 'kiberone_pending_reports_v1';
 const LAST_SYNC_KEY = 'kiberone_last_sync_v1';
 const OVERRIDE_MIGRATION_KEY = 'kiberone_override_cleanup_v1';
 
@@ -111,6 +113,7 @@ function makeId(prefix: string): string {
 
 function loadIgnoredReportIds(): string[] {
   try {
+    localStorage.removeItem('kiberone_pending_reports_v1');
     const raw = localStorage.getItem(IGNORED_REPORTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
@@ -123,25 +126,6 @@ function loadIgnoredReportIds(): string[] {
 function saveIgnoredReportIds(ids: string[]): void {
   try {
     localStorage.setItem(IGNORED_REPORTS_KEY, JSON.stringify(ids.slice(-300)));
-  } catch {
-    // Ignore quota issues
-  }
-}
-
-function loadPendingReports(): PendingAgentReport[] {
-  try {
-    const raw = localStorage.getItem(PENDING_REPORTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as PendingAgentReport[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function savePendingReports(reports: PendingAgentReport[]): void {
-  try {
-    localStorage.setItem(PENDING_REPORTS_KEY, JSON.stringify(reports));
   } catch {
     // Ignore quota issues
   }
@@ -371,9 +355,11 @@ function DashboardApp() {
 
   const [selectedLaptopId, setSelectedLaptopId] = useState<string | null>(() => readHashLaptopId());
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const [pendingReports, setPendingReports] = useState<PendingAgentReport[]>(() => loadPendingReports());
   const [ignoredReportIds, setIgnoredReportIds] = useState<string[]>(() => loadIgnoredReportIds());
+  const ignoredReportIdsRef = useRef<string[]>(ignoredReportIds);
+  ignoredReportIdsRef.current = ignoredReportIds;
   const [syncingAgent, setSyncingAgent] = useState(false);
+  const syncInFlightRef = useRef(false);
 
   const folderHandleRef = useRef<FolderHandleLike | null>(null);
   const [connectedFolderName, setConnectedFolderName] = useState('');
@@ -463,10 +449,6 @@ function DashboardApp() {
   }, [currentPersistedState]);
 
   useEffect(() => {
-    savePendingReports(pendingReports);
-  }, [pendingReports]);
-
-  useEffect(() => {
     saveLastSyncAt(lastSyncAtIso);
   }, [lastSyncAtIso]);
 
@@ -490,15 +472,124 @@ function DashboardApp() {
     setUpdatedAtIso(new Date().toISOString());
   }, []);
 
-  const markReportProcessed = useCallback((reportId: string) => {
-    setPendingReports((prev) => prev.filter((r) => r.id !== reportId));
-    setIgnoredReportIds((prev) => {
-      if (prev.includes(reportId)) return prev;
-      const next = [...prev, reportId].slice(-300);
-      saveIgnoredReportIds(next);
-      return next;
-    });
-  }, []);
+  const buildRecordFromParsed = useCallback(
+    (params: {
+      parsed: ParsedReportResult;
+      locationKey: LocationKey;
+      usageStatus: UsageStatus;
+      code: string;
+      existing?: LaptopRecord;
+      identifyingMarks: string;
+      source: 'upload' | 'agent';
+      reportAtIso?: string;
+      settingsOverride?: SchoolSettings;
+    }): { nextRecord: LaptopRecord; snapshot: DiagnosticSnapshot; autoCmdTypes: CommandType[] } => {
+      const { parsed, locationKey, usageStatus, code, existing, identifyingMarks, source, reportAtIso } = params;
+      const activeSettings = params.settingsOverride || currentStateRef.current.settings;
+      const manualCheck = existing?.manualCheck || DEFAULT_MANUAL_CHECK;
+      const evalRes = evaluateHealthAndAdvice(
+        {
+          ramGb: parsed.ramGb,
+          ssdFreeGb: parsed.ssdFreeGb,
+          batteryWearPct: parsed.batteryWearPct,
+          powerOnline: parsed.powerOnline,
+          smartWarning: parsed.smartWarning,
+          defenderStatus: parsed.defenderStatus,
+          unsecuredAccount: parsed.unsecuredAccount,
+          criticalErrorsCount: parsed.criticalErrorsCount,
+          installedGames: parsed.installedGames,
+          startupItems: parsed.startupItems,
+          gpu: parsed.gpu,
+          cpu: parsed.cpu,
+          manualCheck,
+        },
+        activeSettings,
+      );
+
+      const nowIso = reportAtIso || new Date().toISOString();
+      const laptopId = existing?.id || makeId('lap');
+      const keepCustomOverride =
+        Boolean(existing?.manualOverrideReason) &&
+        !existing?.manualOverrideReason.startsWith('Выбрано вручную (');
+
+      const nextRecord: LaptopRecord = {
+        id: laptopId,
+        ownerId: 'local',
+        code: code.slice(0, 24),
+        locationKey,
+        usageStatus,
+        hostname: parsed.hostname,
+        googleRemoteUrl: existing?.googleRemoteUrl,
+        chassisType: existing?.chassisType || parsed.chassisType,
+        customPhotos: existing?.customPhotos,
+        identifyingMarks: identifyingMarks || existing?.identifyingMarks || '',
+        model: parsed.model,
+        os: parsed.os,
+        cpu: parsed.cpu,
+        gpu: parsed.gpu,
+        ramGb: parsed.ramGb,
+        diskTotalGb: parsed.diskTotalGb,
+        ssdFreeGb: parsed.ssdFreeGb,
+        batteryWearPct: parsed.batteryWearPct,
+        batteryCycles: parsed.batteryCycles,
+        powerOnline: parsed.powerOnline,
+        powerTier: evalRes.powerTier,
+        healthStatus: keepCustomOverride && existing ? existing.healthStatus : evalRes.autoHealthStatus,
+        autoHealthStatus: evalRes.autoHealthStatus,
+        manualOverrideReason: keepCustomOverride && existing ? existing.manualOverrideReason : '',
+        summaryShort: evalRes.summaryShort,
+        summaryMaster: evalRes.summaryMaster,
+        upgradeAdvice: evalRes.upgradeAdvice,
+        defenderStatus: parsed.defenderStatus,
+        unsecuredAccount: parsed.unsecuredAccount,
+        smartWarning: parsed.smartWarning,
+        criticalErrorsCount: parsed.criticalErrorsCount,
+        flags: parsed.flags,
+        actionsForCoord: evalRes.actionsForCoord,
+        actionsForMaster: evalRes.actionsForMaster,
+        installedGames: parsed.installedGames,
+        startupItems: parsed.startupItems,
+        compatibility: evalRes.compatibility,
+        manualCheck,
+        rawReportSnippet: parsed.rawReportSnippet,
+        agentConnected: source === 'agent' ? true : existing?.agentConnected ?? false,
+        lastSeenAtIso: source === 'agent' ? nowIso : existing?.lastSeenAtIso || nowIso,
+        lastReportAtIso: nowIso,
+      };
+
+      const snapshot: DiagnosticSnapshot = {
+        id: makeId('rep'),
+        ownerId: 'local',
+        source,
+        capturedAtIso: nowIso,
+        ssdFreeGb: parsed.ssdFreeGb,
+        batteryWearPct: parsed.batteryWearPct,
+        ramGb: parsed.ramGb,
+        healthStatus: evalRes.autoHealthStatus,
+        summaryShort: evalRes.summaryShort.slice(0, 600),
+      };
+
+      const autoCmdTypes: CommandType[] = [];
+      if (
+        activeSettings.autoCleanTemp &&
+        parsed.ssdFreeGb > 0 &&
+        parsed.ssdFreeGb < activeSettings.diskWarnGb &&
+        parsed.hostname
+      ) {
+        autoCmdTypes.push('clean_temp');
+      }
+      if (
+        activeSettings.autoDefenderScan &&
+        parsed.defenderStatus === 'Defender выключен' &&
+        parsed.hostname
+      ) {
+        autoCmdTypes.push('defender_quick_scan');
+      }
+
+      return { nextRecord, snapshot, autoCmdTypes };
+    },
+    [],
+  );
 
   const syncFolder = useCallback(
     async (overrideHandle?: FolderHandleLike, silent = false) => {
@@ -507,6 +598,8 @@ function DashboardApp() {
         if (!silent) notify('Сначала подключите общую папку Google Диска или Яндекс.Диска.', 'info');
         return;
       }
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
 
       setSyncingAgent(true);
       try {
@@ -526,6 +619,11 @@ function DashboardApp() {
 
         let mergedAny = false;
         const localState = currentStateRef.current;
+        let workingLaptops = [...localState.laptops];
+        let workingSettings = localState.settings;
+        let workingCommands = [...localState.commands];
+        let workingActivity = [...localState.activityLogs];
+        let workingSnapshots = { ...localState.snapshots };
 
         if (
           result.remoteDb &&
@@ -537,41 +635,51 @@ function DashboardApp() {
           setLocations(
             Array.isArray(rdb.locations) && rdb.locations.length === 2 ? rdb.locations : createDefaultLocations(),
           );
-          const nextSettings = rdb.settings || localState.settings;
-          setLaptops(
-            [...rdb.laptops]
-              .map((l) => reconcileLaptopDiagnostics(l, nextSettings))
-              .sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
-          );
-          if (Array.isArray(rdb.commands)) setCommands(rdb.commands);
-          if (Array.isArray(rdb.activityLogs)) setActivityLogs(rdb.activityLogs);
-          if (rdb.snapshots && typeof rdb.snapshots === 'object') setSnapshots(rdb.snapshots);
+          workingSettings = rdb.settings || localState.settings;
+          workingLaptops = [...rdb.laptops]
+            .map((l) => reconcileLaptopDiagnostics(l, workingSettings))
+            .sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true }));
+          setLaptops(workingLaptops);
+          if (Array.isArray(rdb.commands)) {
+            workingCommands = rdb.commands;
+            setCommands(workingCommands);
+          }
+          if (Array.isArray(rdb.activityLogs)) {
+            workingActivity = rdb.activityLogs;
+            setActivityLogs(workingActivity);
+          }
+          if (rdb.snapshots && typeof rdb.snapshots === 'object') {
+            workingSnapshots = rdb.snapshots;
+            setSnapshots(workingSnapshots);
+          }
           if (rdb.settings) setSettings(rdb.settings);
           if (rdb.syncFolderPath) setSyncFolderPath(rdb.syncFolderPath);
           setUpdatedAtIso(rdb.updatedAtIso);
           mergedAny = true;
         } else if (!result.remoteDb && localState.laptops.length > 0) {
-          // Ensure connected folder gets the initial kiberone_db.json snapshot right away
           await saveDbSnapshotToFolder(handle, localState).catch(() => {});
         }
 
         let updatedCmdCount = 0;
         if (result.commandResults.length > 0) {
-          setCommands((prev) =>
-            prev.map((cmd) => {
-              const found = result.commandResults.find((r) => r.commandId === cmd.id);
-              if (!found) return cmd;
-              if (cmd.status !== found.status || cmd.resultMessage !== found.resultMessage) {
-                updatedCmdCount++;
-                return {
-                  ...cmd,
-                  status: found.status,
-                  resultMessage: found.resultMessage.slice(0, 950),
-                };
-              }
-              return cmd;
-            }),
-          );
+          const nextCmds = workingCommands.map((cmd) => {
+            const found = result.commandResults.find((r) => r.commandId === cmd.id);
+            if (!found) return cmd;
+            if (cmd.status !== found.status || cmd.resultMessage !== found.resultMessage) {
+              updatedCmdCount++;
+              return {
+                ...cmd,
+                status: found.status,
+                resultMessage: found.resultMessage.slice(0, 950),
+              };
+            }
+            return cmd;
+          });
+          if (updatedCmdCount > 0) {
+            workingCommands = nextCmds;
+            setCommands(nextCmds);
+            touchUpdatedAt();
+          }
           try {
             const resDir = await handle.getDirectoryHandle('command_results', { create: true });
             for (const r of result.commandResults) {
@@ -580,31 +688,104 @@ function DashboardApp() {
           } catch {
             // Ignore cleanup errors
           }
-          if (updatedCmdCount > 0) touchUpdatedAt();
         }
 
-        const freshReports = result.incomingReports.filter((r) => !ignoredReportIds.includes(r.id));
-        setPendingReports(freshReports);
+        const seenIds = new Set(ignoredReportIdsRef.current);
+        const freshReports = [...result.incomingReports]
+          .filter((r) => !seenIds.has(r.id))
+          .sort((a, b) => a.receivedAtIso.localeCompare(b.receivedAtIso));
 
-        let updatedHeartbeats = 0;
+        const updatedCodes: string[] = [];
+        const addedCodes: string[] = [];
+        const processedIds: string[] = [];
+        const reportActivities: SyncActivityEntry[] = [];
+        const queuedAutoCommands: AgentCommandRecord[] = [];
+
         if (freshReports.length > 0) {
-          setLaptops((prev) =>
-            prev.map((lap) => {
-              if (lap.deletedAtIso || !lap.hostname) return lap;
-              const match = freshReports.find(
-                (r) => r.hostname.toUpperCase() === lap.hostname.toUpperCase(),
-              );
-              if (!match) return lap;
-              if (lap.lastSeenAtIso && match.receivedAtIso <= lap.lastSeenAtIso) return lap;
-              updatedHeartbeats++;
-              return {
-                ...lap,
-                agentConnected: true,
-                lastSeenAtIso: match.receivedAtIso,
-                powerOnline: match.powerOnline,
-              };
-            }),
-          );
+          for (const rep of freshReports) {
+            const parsed = parseDiagnosticText(rep.reportText, rep.batteryHtml, workingSettings.whitelistApps);
+            const activeCodes = workingLaptops.filter((l) => !l.deletedAtIso).map((l) => l.code);
+            const existing = workingLaptops.find(
+              (l) => !l.deletedAtIso && l.hostname && l.hostname.toUpperCase() === parsed.hostname.toUpperCase(),
+            );
+            const targetCode = existing ? existing.code : getNextLaptopCode(activeCodes);
+            const { nextRecord, snapshot, autoCmdTypes } = buildRecordFromParsed({
+              parsed,
+              locationKey: existing ? existing.locationKey : 'pobeda',
+              usageStatus: existing ? existing.usageStatus : 'active',
+              code: targetCode,
+              existing,
+              identifyingMarks: existing?.identifyingMarks || '',
+              source: 'agent',
+              reportAtIso: rep.receivedAtIso,
+              settingsOverride: workingSettings,
+            });
+
+            workingLaptops = [
+              ...workingLaptops.filter((l) => l.id !== nextRecord.id),
+              nextRecord,
+            ].sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true }));
+
+            workingSnapshots = {
+              ...workingSnapshots,
+              [nextRecord.id]: [snapshot, ...(workingSnapshots[nextRecord.id] || [])].slice(0, 15),
+            };
+
+            if (rep.activity && rep.activity.length > 0) {
+              for (const a of rep.activity.slice(0, 8)) {
+                reportActivities.push({
+                  hostname: parsed.hostname || targetCode,
+                  appName: a.appName.slice(0, 100),
+                  windowTitle: (a.windowTitle || '').slice(0, 160),
+                  category: (['study', 'browser', 'game', 'system'].includes(a.category)
+                    ? a.category
+                    : 'system') as ActivityLogRecord['category'],
+                  minutes: Math.max(1, Math.min(1440, Math.round(a.minutes))),
+                  date: a.date || rep.receivedAtIso.slice(0, 10),
+                  startedAtIso: a.startedAtIso || rep.receivedAtIso,
+                  lastSeenAtIso: a.lastSeenAtIso || a.startedAtIso || rep.receivedAtIso,
+                });
+              }
+            }
+
+            for (const cmdType of autoCmdTypes) {
+              queuedAutoCommands.push({
+                id: makeId('cmd'),
+                ownerId: 'local',
+                laptopId: nextRecord.id,
+                laptopCode: nextRecord.code,
+                hostname: nextRecord.hostname || 'UNKNOWN',
+                commandType: cmdType,
+                status: 'queued',
+                initiatedBy: 'auto_rule',
+                resultMessage: '',
+                createdAtIso: new Date().toISOString(),
+              });
+            }
+
+            processedIds.push(rep.id);
+            if (existing) {
+              if (!updatedCodes.includes(targetCode)) updatedCodes.push(targetCode);
+            } else {
+              addedCodes.push(targetCode);
+            }
+          }
+
+          if (queuedAutoCommands.length > 0) {
+            workingCommands = [...queuedAutoCommands, ...workingCommands].slice(0, 80);
+            setCommands(workingCommands);
+            for (const autoCmd of queuedAutoCommands) {
+              await writeCommandToFolder(handle, autoCmd).catch(() => {});
+            }
+          }
+
+          const nextIgnored = [...ignoredReportIdsRef.current, ...processedIds].slice(-300);
+          ignoredReportIdsRef.current = nextIgnored;
+          setIgnoredReportIds(nextIgnored);
+          saveIgnoredReportIds(nextIgnored);
+          setLaptops(workingLaptops);
+          setSnapshots(workingSnapshots);
+          touchUpdatedAt();
         }
 
         const screenFrames = await readSyncScreens(handle, liveScreensRef.current);
@@ -619,35 +800,61 @@ function DashboardApp() {
         });
         setLastScreenPollAtIso(new Date().toISOString());
 
-        const incomingActivity = await readSyncActivity(handle);
-        let activityChanged = false;
-        if (incomingActivity.length > 0) {
-          setActivityLogs((prev) => {
-            const merged = mergeIncomingActivity(prev, incomingActivity, currentStateRef.current.laptops);
-            activityChanged = merged.changed;
-            return merged.next;
-          });
+        // Update online heartbeat timestamps from screens/*.json so main grid stays fresh
+        let heartbeatChanged = false;
+        const withHeartbeats = workingLaptops.map((lap) => {
+          if (lap.deletedAtIso || !lap.hostname) return lap;
+          const frame = screenFrames[lap.hostname.toUpperCase()];
+          if (!frame?.capturedAtIso) return lap;
+          if (lap.lastSeenAtIso && frame.capturedAtIso <= lap.lastSeenAtIso) return lap;
+          heartbeatChanged = true;
+          return {
+            ...lap,
+            agentConnected: true,
+            lastSeenAtIso: frame.capturedAtIso,
+          };
+        });
+        if (heartbeatChanged) {
+          workingLaptops = withHeartbeats;
+          setLaptops(withHeartbeats);
         }
 
-        if (freshReports.length > 0 || updatedCmdCount > 0 || mergedAny || updatedHeartbeats > 0 || activityChanged) {
+        const incomingActivity = await readSyncActivity(handle);
+        const allIncomingActivity = [...reportActivities, ...incomingActivity];
+        let activityChanged = false;
+        if (allIncomingActivity.length > 0) {
+          const merged = mergeIncomingActivity(workingActivity, allIncomingActivity, workingLaptops);
+          if (merged.changed) {
+            activityChanged = true;
+            setActivityLogs(merged.next);
+          }
+        }
+
+        if (freshReports.length > 0 || updatedCmdCount > 0 || mergedAny) {
           const parts: string[] = [];
-          if (mergedAny) parts.push('база обновлена из папки');
-          if (freshReports.length > 0) parts.push(`новых отчётов: ${freshReports.length}`);
-          if (updatedCmdCount > 0) parts.push(`ответов команд: ${updatedCmdCount}`);
-          if (activityChanged) parts.push('журнал активности обновлён');
-          notify(`Синхронизация завершена: ${parts.join(', ')}`, 'success');
+          if (mergedAny) parts.push('база синхронизирована');
+          if (updatedCodes.length > 0) parts.push(`обновлены: ${updatedCodes.join(', ')}`);
+          if (addedCodes.length > 0) parts.push(`добавлены: ${addedCodes.join(', ')}`);
+          if (updatedCmdCount > 0) parts.push(`выполнено команд: ${updatedCmdCount}`);
+          notify(`Данные обновлены: ${parts.join(', ')}`, 'success');
         } else if (!silent) {
-          notify('Папка проверена — новых отчётов и изменений пока нет', 'info');
+          notify(
+            activityChanged || heartbeatChanged
+              ? 'Данные из папки обновлены'
+              : 'Папка проверена — всё актуально',
+            activityChanged || heartbeatChanged ? 'success' : 'info',
+          );
         }
       } catch {
         if (!silent) {
           notify('Не удалось прочитать папку. Проверьте доступ к диску и повторите.', 'error');
         }
       } finally {
+        syncInFlightRef.current = false;
         setSyncingAgent(false);
       }
     },
-    [ignoredReportIds, notify, touchUpdatedAt],
+    [buildRecordFromParsed, notify, touchUpdatedAt],
   );
 
   const refreshScreens = useCallback(
@@ -763,6 +970,15 @@ function DashboardApp() {
       cancelled = true;
     };
   }, [syncFolder]);
+
+  // Background auto-sync every 45s across all tabs so reports apply automatically
+  useEffect(() => {
+    if (!connectedFolderName || folderPermissionNeeded) return;
+    const id = setInterval(() => {
+      syncFolder(undefined, true);
+    }, 45000);
+    return () => clearInterval(id);
+  }, [connectedFolderName, folderPermissionNeeded, syncFolder]);
 
   const handleConnectFolder = async () => {
     if (!supportsDirectoryPicker()) {
@@ -946,7 +1162,6 @@ function DashboardApp() {
     identifyingMarks: string;
     source: 'upload' | 'agent';
     activity?: PendingAgentReport['activity'];
-    pendingReportId?: string;
   }) => {
     const {
       parsed,
@@ -957,102 +1172,29 @@ function DashboardApp() {
       identifyingMarks,
       source,
       activity,
-      pendingReportId,
     } = params;
     const existing = existingLaptopId ? laptops.find((l) => l.id === existingLaptopId) : undefined;
-    const manualCheck = existing?.manualCheck || DEFAULT_MANUAL_CHECK;
-
-    const evalRes = evaluateHealthAndAdvice(
-      {
-        ramGb: parsed.ramGb,
-        ssdFreeGb: parsed.ssdFreeGb,
-        batteryWearPct: parsed.batteryWearPct,
-        powerOnline: parsed.powerOnline,
-        smartWarning: parsed.smartWarning,
-        defenderStatus: parsed.defenderStatus,
-        unsecuredAccount: parsed.unsecuredAccount,
-        criticalErrorsCount: parsed.criticalErrorsCount,
-        installedGames: parsed.installedGames,
-        startupItems: parsed.startupItems,
-        gpu: parsed.gpu,
-        cpu: parsed.cpu,
-        manualCheck,
-      },
-      settings,
-    );
-
     const nowIso = new Date().toISOString();
-    const laptopId = existing?.id || makeId('lap');
-    const nextRecord: LaptopRecord = {
-      id: laptopId,
-      ownerId: 'local',
-      code: code.slice(0, 24),
+    const { nextRecord, snapshot, autoCmdTypes } = buildRecordFromParsed({
+      parsed,
       locationKey,
       usageStatus,
-      hostname: parsed.hostname,
-      googleRemoteUrl: existing?.googleRemoteUrl,
-      chassisType: existing?.chassisType || parsed.chassisType,
-      customPhotos: existing?.customPhotos,
-      identifyingMarks: identifyingMarks || existing?.identifyingMarks || '',
-      model: parsed.model,
-      os: parsed.os,
-      cpu: parsed.cpu,
-      gpu: parsed.gpu,
-      ramGb: parsed.ramGb,
-      diskTotalGb: parsed.diskTotalGb,
-      ssdFreeGb: parsed.ssdFreeGb,
-      batteryWearPct: parsed.batteryWearPct,
-      batteryCycles: parsed.batteryCycles,
-      powerOnline: parsed.powerOnline,
-      powerTier: evalRes.powerTier,
-      healthStatus:
-        existing?.manualOverrideReason && !existing.manualOverrideReason.startsWith('Выбрано вручную (')
-          ? existing.healthStatus
-          : evalRes.autoHealthStatus,
-      autoHealthStatus: evalRes.autoHealthStatus,
-      manualOverrideReason:
-        existing?.manualOverrideReason && !existing.manualOverrideReason.startsWith('Выбрано вручную (')
-          ? existing.manualOverrideReason
-          : '',
-      summaryShort: evalRes.summaryShort,
-      summaryMaster: evalRes.summaryMaster,
-      upgradeAdvice: evalRes.upgradeAdvice,
-      defenderStatus: parsed.defenderStatus,
-      unsecuredAccount: parsed.unsecuredAccount,
-      smartWarning: parsed.smartWarning,
-      criticalErrorsCount: parsed.criticalErrorsCount,
-      flags: parsed.flags,
-      actionsForCoord: evalRes.actionsForCoord,
-      actionsForMaster: evalRes.actionsForMaster,
-      installedGames: parsed.installedGames,
-      startupItems: parsed.startupItems,
-      compatibility: evalRes.compatibility,
-      manualCheck,
-      rawReportSnippet: parsed.rawReportSnippet,
-      agentConnected: source === 'agent' ? true : existing?.agentConnected ?? false,
-      lastSeenAtIso: source === 'agent' ? nowIso : existing?.lastSeenAtIso || nowIso,
-      lastReportAtIso: nowIso,
-    };
+      code,
+      existing,
+      identifyingMarks,
+      source,
+      reportAtIso: nowIso,
+    });
+    const laptopId = nextRecord.id;
 
     setLaptops((prev) => {
       const rest = prev.filter((l) => l.id !== laptopId);
       return [...rest, nextRecord].sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true }));
     });
 
-    const newSnapshot: DiagnosticSnapshot = {
-      id: makeId('rep'),
-      ownerId: 'local',
-      source,
-      capturedAtIso: nowIso,
-      ssdFreeGb: parsed.ssdFreeGb,
-      batteryWearPct: parsed.batteryWearPct,
-      ramGb: parsed.ramGb,
-      healthStatus: evalRes.autoHealthStatus,
-      summaryShort: evalRes.summaryShort.slice(0, 600),
-    };
     setSnapshots((prev) => ({
       ...prev,
-      [laptopId]: [newSnapshot, ...(prev[laptopId] || [])].slice(0, 15),
+      [laptopId]: [snapshot, ...(prev[laptopId] || [])].slice(0, 15),
     }));
 
     if (activity && activity.length > 0) {
@@ -1071,24 +1213,8 @@ function DashboardApp() {
       setActivityLogs((prev) => mergeIncomingActivity(prev, mapped, [...laptops.filter((l) => l.id !== laptopId), nextRecord]).next);
     }
 
-    if (pendingReportId) {
-      markReportProcessed(pendingReportId);
-    }
-
-    if (
-      settings.autoCleanTemp &&
-      parsed.ssdFreeGb > 0 &&
-      parsed.ssdFreeGb < settings.diskWarnGb &&
-      parsed.hostname
-    ) {
-      await handleQueueCommand(nextRecord, 'clean_temp', 'auto_rule');
-    }
-    if (
-      settings.autoDefenderScan &&
-      parsed.defenderStatus === 'Defender выключен' &&
-      parsed.hostname
-    ) {
-      await handleQueueCommand(nextRecord, 'defender_quick_scan', 'auto_rule');
+    for (const cmdType of autoCmdTypes) {
+      await handleQueueCommand(nextRecord, cmdType, 'auto_rule');
     }
 
     touchUpdatedAt();
@@ -1452,13 +1578,51 @@ function DashboardApp() {
 
   const liveScreensCount = useMemo(() => Object.keys(liveScreens).length, [liveScreens]);
 
-  const navItems: Array<{ id: NavSection; label: string; icon: typeof Laptop; badge?: number }> = [
-    { id: 'laptops', label: 'Ноутбуки', icon: Laptop },
-    { id: 'monitoring', label: 'Мониторинг', icon: Monitor, badge: liveScreensCount || undefined },
-    { id: 'locations', label: 'Локации', icon: MapPin },
-    { id: 'agent', label: 'Агент и отчёты', icon: UploadCloud, badge: pendingReports.length || undefined },
-    { id: 'activity', label: 'Активность', icon: Activity },
-    { id: 'trash', label: 'Корзина', icon: Trash2, badge: trashedLaptops.length || undefined },
+  const navItems: Array<{
+    id: NavSection;
+    label: string;
+    icon: typeof Laptop;
+    badge?: number;
+    hint: string;
+  }> = [
+    {
+      id: 'laptops',
+      label: 'Ноутбуки',
+      icon: Laptop,
+      hint: 'Весь парк ноутбуков: фильтры по филиалу и состоянию, цветные значки узлов и подробные карточки.',
+    },
+    {
+      id: 'monitoring',
+      label: 'Мониторинг',
+      icon: Monitor,
+      badge: liveScreensCount || undefined,
+      hint: 'Показывает, какие ноутбуки сейчас в сети, какая программа или сайт открыты у ученика и снимки экранов.',
+    },
+    {
+      id: 'locations',
+      label: 'Локации',
+      icon: MapPin,
+      hint: 'Разделение по классам «Победа» и «Монгора»: готовность к урокам и перенос ноутбуков между филиалами.',
+    },
+    {
+      id: 'agent',
+      label: 'Агент и отчёты',
+      icon: UploadCloud,
+      hint: 'Подключение общей папки KIBERone_Sync, скачивание агента или разовой проверки, авто-правила и резервные копии.',
+    },
+    {
+      id: 'activity',
+      label: 'Активность',
+      icon: Activity,
+      hint: 'Журнал программ и вкладок браузера по времени: во сколько и сколько минут работали ученики на каждом ПК.',
+    },
+    {
+      id: 'trash',
+      label: 'Корзина',
+      icon: Trash2,
+      badge: trashedLaptops.length || undefined,
+      hint: 'Удалённые карточки ноутбуков. Можно восстановить обратно в работу или удалить навсегда.',
+    },
   ];
 
   const sectionTitle =
@@ -1494,26 +1658,33 @@ function DashboardApp() {
             const Icon = item.icon;
             const active = section === item.id;
             return (
-              <button
+              <HoverTooltip
                 key={item.id}
-                type="button"
-                onClick={() => {
-                  if (item.id !== 'laptops') closeLaptopPage();
-                  else if (section === 'laptops' && selectedLaptopId) closeLaptopPage();
-                  setSection(item.id);
-                }}
-                className={`w-full px-3 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between transition-colors ${
-                  active ? 'bg-blue-50 text-[#2563EB]' : 'text-[#475569] hover:bg-[#F3F4F6] hover:text-[#111827]'
-                }`}
+                title={item.label}
+                description={item.hint}
+                placement="right"
+                className="block w-full"
               >
-                <span className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {item.label}
-                </span>
-                {item.badge ? (
-                  <span className="font-mono text-xs text-[#2563EB] font-semibold tabular-nums">{item.badge}</span>
-                ) : null}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (item.id !== 'laptops') closeLaptopPage();
+                    else if (section === 'laptops' && selectedLaptopId) closeLaptopPage();
+                    setSection(item.id);
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between transition-colors ${
+                    active ? 'bg-blue-50 text-[#2563EB]' : 'text-[#475569] hover:bg-[#F3F4F6] hover:text-[#111827]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    {item.label}
+                  </span>
+                  {item.badge ? (
+                    <span className="font-mono text-xs text-[#2563EB] font-semibold tabular-nums">{item.badge}</span>
+                  ) : null}
+                </button>
+              </HoverTooltip>
             );
           })}
         </nav>
@@ -1533,29 +1704,40 @@ function DashboardApp() {
                     : 'Google Диск не подключён'}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={connectedFolderName ? () => syncFolder() : handleConnectFolder}
-            disabled={syncingAgent}
-            className={`w-full px-3 py-1.5 text-xs font-medium rounded-lg flex items-center gap-2 transition-colors disabled:opacity-60 ${
-              connectedFolderName && folderPermissionNeeded
-                ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
-                : 'text-[#111827] bg-[#F3F4F6] hover:bg-[#E5E7EB]'
-            }`}
+          <HoverTooltip
+            title={connectedFolderName ? 'Синхронизация с общей папкой' : 'Подключение папки'}
+            description={
+              connectedFolderName
+                ? 'Проверяет папку KIBERone_Sync прямо сейчас. Обычно сайт сам обновляет её каждые 45 секунд.'
+                : 'Укажите папку Google Диска или Яндекс.Диска, чтобы отчёты и активность приходили автоматически.'
+            }
+            placement="right"
+            className="block w-full"
           >
-            {connectedFolderName ? (
-              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncingAgent ? 'animate-spin' : ''}`} />
-            ) : (
-              <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span className="truncate">
-              {connectedFolderName
-                ? folderPermissionNeeded
-                  ? 'Подтвердить доступ'
-                  : 'Синхронизировать'
-                : 'Подключить папку'}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={connectedFolderName ? () => syncFolder() : handleConnectFolder}
+              disabled={syncingAgent}
+              className={`w-full px-3 py-1.5 text-xs font-medium rounded-lg flex items-center gap-2 transition-colors disabled:opacity-60 ${
+                connectedFolderName && folderPermissionNeeded
+                  ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                  : 'text-[#111827] bg-[#F3F4F6] hover:bg-[#E5E7EB]'
+              }`}
+            >
+              {connectedFolderName ? (
+                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncingAgent ? 'animate-spin' : ''}`} />
+              ) : (
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="truncate">
+                {connectedFolderName
+                  ? folderPermissionNeeded
+                    ? 'Подтвердить доступ'
+                    : 'Синхронизировать'
+                  : 'Подключить папку'}
+              </span>
+            </button>
+          </HoverTooltip>
         </div>
       </aside>
 
@@ -1571,17 +1753,22 @@ function DashboardApp() {
               {sectionTitle}
             </h1>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              closeLaptopPage();
-              setSection('agent');
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Добавить отчёт
-          </button>
+          {section !== 'agent' && (
+            <HoverTooltip
+              title="Создать карточку вручную"
+              description="Подходит для нового ноутбука без установленного агента: можно сразу указать номер, филиал, фото и приметы."
+              placement="bottom"
+            >
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Добавить ноутбук
+              </button>
+            </HoverTooltip>
+          )}
         </header>
 
         <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -1668,25 +1855,21 @@ function DashboardApp() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <a
-                      href="https://remotedesktop.google.com/access"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] hover:bg-[#F8FAFC] text-[#111827] rounded-xl transition-colors whitespace-nowrap"
-                      title="Открыть список всех ноутбуков в Удалённом рабочем столе Google"
+                    <HoverTooltip
+                      title="Удалённый рабочий стол Google"
+                      description="Открывает список всех подключённых школьных ноутбуков в браузере, чтобы управлять экраном и помогать ученику."
+                      placement="top"
                     >
-                      <ExternalLink className="w-3.5 h-3.5 text-[#2563EB]" />
-                      Экраны Google
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={() => setAddModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#111827] hover:bg-[#1E293B] text-white rounded-xl transition-colors whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Добавить ноутбук
-                    </button>
+                      <a
+                        href="https://remotedesktop.google.com/access"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-[#E5E7EB] hover:bg-[#F8FAFC] text-[#111827] rounded-xl transition-colors whitespace-nowrap"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[#2563EB]" />
+                        Экраны Google
+                      </a>
+                    </HoverTooltip>
 
                     <div className="inline-flex items-center p-0.5 bg-[#F3F4F6] rounded-xl">
                       <button
@@ -2110,7 +2293,6 @@ function DashboardApp() {
             <UploadAgentView
               laptops={activeLaptops}
               settings={settings}
-              pendingReports={pendingReports}
               syncingAgent={syncingAgent}
               syncFolderPath={syncFolderPath}
               connectedFolderName={connectedFolderName}
@@ -2124,9 +2306,7 @@ function DashboardApp() {
               onDisconnectFolder={handleDisconnectFolder}
               onSaveDbToFolder={handleSaveDbToFolder}
               onSyncAgent={() => syncFolder()}
-              onIgnorePending={markReportProcessed}
               onImportParsed={handleImportParsed}
-              onCreateManual={handleCreateFullManual}
               onUpdateSettings={handleUpdateSettings}
               onExportCsv={() => exportLaptopsCsv(activeLaptops, LOCATION_LABELS)}
               onExportJson={handleExportJson}
