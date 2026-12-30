@@ -46,6 +46,7 @@ import {
 } from '../types';
 import {
   buildLaptopDiagnosticsBreakdown,
+  buildAiPromptForLaptop,
   evaluateHealthAndAdvice,
   formatManagerReport,
   type SubsystemDiagnostic,
@@ -106,7 +107,8 @@ export function LaptopDetailPage({
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<DetailTab>('specs');
   const [viewMode, setViewMode] = useState<'simple' | 'master'>('simple');
-  const [aiLoading, setAiLoading] = useState(false);
+  const [aiPromptCopied, setAiPromptCopied] = useState(false);
+  const [showAiPrompt, setShowAiPrompt] = useState(false);
   const [runningCmd, setRunningCmd] = useState<CommandType | null>(null);
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [editingSpecs, setEditingSpecs] = useState(false);
@@ -306,51 +308,26 @@ export function LaptopDetailPage({
     onNotify('Отчёт для управляющей скопирован', 'success');
   };
 
-  const handleRunAiAnalysis = async () => {
-    setAiLoading(true);
+  const aiPromptText = buildAiPromptForLaptop(
+    laptop,
+    LOCATION_LABELS[laptop.locationKey],
+    whitelistApps,
+  );
+
+  const handleCopyAiPrompt = async () => {
     try {
-      const resp = await fetch('/api/ai/analyze-report', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          laptop,
-          rawSnippet: laptop.rawReportSnippet,
-          whitelistApps,
-        }),
-      });
-      const contentType = resp.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        onNotify(
-          'ИИ-разбор доступен только при запуске с сервером и VPN. Точные правила оценки работают офлайн.',
-          'info',
-        );
-        return;
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(aiPromptText);
+        setAiPromptCopied(true);
+        setTimeout(() => setAiPromptCopied(false), 2500);
+        onNotify('Промт скопирован — вставьте его в ChatGPT, Gemini или DeepSeek', 'success');
+      } else {
+        setShowAiPrompt(true);
+        onNotify('Скопируйте текст промта из окна ниже и вставьте в любой ИИ-чат', 'info');
       }
-      const data = await resp.json();
-      if (!resp.ok) {
-        onNotify(data?.error || 'Не удалось выполнить ИИ-анализ.', 'error');
-        return;
-      }
-      const a = data.analysis;
-      await onSave(laptop.id, {
-        summaryShort: String(a.summaryShort || laptop.summaryShort).slice(0, 600),
-        summaryMaster: String(a.summaryMaster || laptop.summaryMaster).slice(0, 2000),
-        upgradeAdvice: String(a.upgradeAdvice || laptop.upgradeAdvice).slice(0, 800),
-        actionsForCoord: Array.isArray(a.actionsForCoord)
-          ? a.actionsForCoord.map(String).slice(0, 12)
-          : laptop.actionsForCoord,
-        actionsForMaster: Array.isArray(a.actionsForMaster)
-          ? a.actionsForMaster.map(String).slice(0, 12)
-          : laptop.actionsForMaster,
-      });
-      onNotify('ИИ-разбор обновлён и сохранён в карточку', 'success');
     } catch {
-      onNotify(
-        'ИИ-разбор доступен только при запуске с сервером и VPN. Точные правила оценки работают офлайн.',
-        'info',
-      );
-    } finally {
-      setAiLoading(false);
+      setShowAiPrompt(true);
+      onNotify('Не удалось скопировать автоматически — скопируйте текст из окна ниже', 'info');
     }
   };
 
@@ -715,16 +692,77 @@ export function LaptopDetailPage({
                       Для мастера
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleRunAiAnalysis}
-                    disabled={aiLoading}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2563EB] bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors disabled:opacity-60"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    {aiLoading ? 'Анализируем...' : 'ИИ-разбор отчёта'}
-                  </button>
+                  <div className="inline-flex items-center gap-1.5">
+                    <HoverTooltip
+                      title="Готовый промт для любого ИИ"
+                      description="Копирует запрос со всеми характеристиками, ошибками Windows и логом отчёта. Вставьте его в ChatGPT, Gemini или DeepSeek, чтобы получить подробный совет."
+                    >
+                      <button
+                        type="button"
+                        onClick={handleCopyAiPrompt}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                          aiPromptCopied
+                            ? 'text-[#16A34A] bg-emerald-50 border border-emerald-200'
+                            : 'text-[#2563EB] bg-blue-50 hover:bg-blue-100'
+                        }`}
+                      >
+                        {aiPromptCopied ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        {aiPromptCopied ? 'Промт скопирован' : 'Промт для ИИ'}
+                      </button>
+                    </HoverTooltip>
+                    <HoverTooltip
+                      title="Посмотреть или поправить текст промта"
+                      description="Откроет готовый текст запроса прямо здесь, чтобы прочитать, дополнить своими вопросами или скопировать вручную."
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setShowAiPrompt((v) => !v)}
+                        className="px-2.5 py-1.5 text-xs font-medium text-[#64748B] hover:text-[#111827] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E5E7EB] rounded-lg transition-colors"
+                      >
+                        {showAiPrompt ? 'Скрыть текст' : 'Текст'}
+                      </button>
+                    </HoverTooltip>
+                  </div>
                 </div>
+
+                {showAiPrompt && (
+                  <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-2 no-print">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-[#374151]">
+                        Готовый промт — скопируйте и вставьте в ChatGPT, Gemini или DeepSeek
+                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleCopyAiPrompt}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-md transition-colors"
+                        >
+                          <Copy className="w-3 h-3" />
+                          Копировать
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowAiPrompt(false)}
+                          className="p-1 text-[#64748B] hover:text-[#111827] rounded-md"
+                          aria-label="Закрыть окно промта"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      readOnly
+                      value={aiPromptText}
+                      onFocus={(e) => e.currentTarget.select()}
+                      rows={8}
+                      className="w-full p-2.5 text-xs font-mono leading-relaxed text-[#1E293B] bg-white border border-[#E5E7EB] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    />
+                  </div>
+                )}
 
                 <p className="text-sm leading-relaxed text-[#111827]">
                   {viewMode === 'simple' ? laptop.summaryShort : laptop.summaryMaster}

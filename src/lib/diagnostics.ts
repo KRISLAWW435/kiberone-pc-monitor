@@ -821,6 +821,88 @@ export function formatManagerReport(laptop: LaptopRecord, locationName: string):
     .join('\n');
 }
 
+export function buildAiPromptForLaptop(
+  laptop: LaptopRecord,
+  locationName: string,
+  whitelistApps: string[] = DEFAULT_WHITELIST,
+): string {
+  const statusRu =
+    laptop.healthStatus === 'green'
+      ? 'Готов к уроку'
+      : laptop.healthStatus === 'yellow'
+        ? 'Нужно внимание'
+        : 'Нужен ремонт';
+  const autoStatusRu =
+    laptop.autoHealthStatus === 'green'
+      ? 'Готов к уроку'
+      : laptop.autoHealthStatus === 'yellow'
+        ? 'Нужно внимание'
+        : 'Нужен ремонт';
+  const usageRu =
+    laptop.usageStatus === 'active'
+      ? 'В работе'
+      : laptop.usageStatus === 'reserve'
+        ? 'В резерве'
+        : 'В ремонте';
+
+  const check = laptop.manualCheck || DEFAULT_MANUAL_CHECK;
+  const physicalIssues: string[] = [];
+  if (!check.usbOk) physicalIssues.push('USB-порты');
+  if (!check.portsOk) physicalIssues.push('HDMI/порты');
+  if (!check.keyboardOk) physicalIssues.push('клавиатура');
+  if (!check.mouseOk) physicalIssues.push('мышь/тачпад');
+  if (!check.chargerOk) physicalIssues.push('зарядка/гнездо');
+  if (!check.screenOk) physicalIssues.push('экран');
+  if (!check.soundOk) physicalIssues.push('звук');
+
+  const safeApps = whitelistApps.length > 0 ? whitelistApps : DEFAULT_WHITELIST;
+  const rawExcerpt = (laptop.rawReportSnippet || '').trim().slice(0, 5500);
+
+  const lines = [
+    'Ты — опытный системный администратор и заботливый тех-помощник детской школы программирования KIBERone.',
+    'Разбери приложенную диагностику школьного ноутбука и ответь простым, понятным обычному человеку (не программисту) языком.',
+    '',
+    'Структура ответа:',
+    '1. Можно ли выдавать ноутбук ученику на урок прямо сейчас (и нужна ли обязательная розетка)?',
+    '2. Что мы можем исправить сами на месте (пошагово простыми словами), а с чем точно нужно нести к мастеру в ремонт?',
+    '3. Разбор проблем: критические сбои Windows (опасны ли они), износ батареи, место на SSD, защита и лишние программы/игры в автозагрузке.',
+    '4. Есть ли смысл в апгрейде (добавить ОЗУ, поменять SSD или батарею) именно для этой модели.',
+    '',
+    `ВАЖНО: Программы из белого списка (${safeApps.join(', ')}) — это наши разрешённые рабочие инструменты (учебный VPN и сервисы), НЕ считай их угрозой или вирусом.`,
+    '',
+    '=== ДАННЫЕ НОУТБУКА ===',
+    `Код и локация: ${laptop.code} (${locationName}) · Статус использования: ${usageRu}`,
+    `Оценка в базе: ${statusRu}${
+      laptop.manualOverrideReason && laptop.healthStatus !== laptop.autoHealthStatus
+        ? ` (указана вручную: "${laptop.manualOverrideReason}"; автооценка системы: ${autoStatusRu})`
+        : ''
+    }`,
+    `Модель: ${laptop.model || 'Не указана'} | Имя ПК: ${laptop.hostname || '—'}`,
+    `ОС: ${laptop.os || '—'}`,
+    `Процессор (CPU): ${laptop.cpu || '—'}`,
+    `Видеокарта (GPU): ${laptop.gpu || '—'}`,
+    `Оперативная память (ОЗУ): ${laptop.ramGb} ГБ`,
+    `Диск SSD/HDD: свободно ${laptop.ssdFreeGb} ГБ из ${laptop.diskTotalGb || '?'} ГБ`,
+    `Батарея: износ ${laptop.batteryWearPct}%, циклов: ${laptop.batteryCycles || 0}, питание от сети: ${laptop.powerOnline ? 'подключено' : 'от батареи'}`,
+    `SMART диска: ${laptop.smartWarning ? 'ЕСТЬ ПРЕДУПРЕЖДЕНИЕ SMART (риск отказа диска)' : 'В норме'}`,
+    `Защита Windows Defender: ${laptop.defenderStatus || 'Нет данных'}`,
+    `Учётная запись без пароля: ${laptop.unsecuredAccount ? 'Да' : 'Нет'}`,
+    `Сбои Windows за 14 дней: ${laptop.criticalErrorsCount}`,
+    `Физический осмотр: ${physicalIssues.length > 0 ? `есть замечания — ${physicalIssues.join(', ')}` : 'всё исправно'}`,
+    check.notes ? `Заметки по осмотру: ${check.notes}` : '',
+    laptop.identifyingMarks ? `Особые приметы: ${laptop.identifyingMarks}` : '',
+    laptop.installedGames.length > 0 ? `Игры / торренты: ${laptop.installedGames.join(', ')}` : '',
+    laptop.startupItems.length > 0 ? `Автозагрузка (${laptop.startupItems.length}): ${laptop.startupItems.slice(0, 25).join(', ')}` : '',
+    laptop.flags.length > 0 ? `Обнаруженные флаги: ${laptop.flags.join('; ')}` : '',
+  ].filter(Boolean);
+
+  if (rawExcerpt) {
+    lines.push('', '=== ФРАГМЕНТ СЫРОГО ОТЧЁТА И ЖУРНАЛА ОШИБОК ===', rawExcerpt);
+  }
+
+  return lines.join('\n');
+}
+
 export function exportLaptopsCsv(laptops: LaptopRecord[], locationMap: Record<LocationKey, string>): void {
   const header = ['Номер', 'Локация', 'Использование', 'Тех. статус', 'Имя ПК', 'Модель', 'Мощность', 'ОЗУ (ГБ)', 'Диск свободно (ГБ)', 'Износ АКБ %', 'Особые приметы', 'Вывод', 'Замечания'];
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
