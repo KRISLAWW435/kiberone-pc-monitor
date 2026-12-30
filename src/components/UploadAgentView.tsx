@@ -224,7 +224,9 @@ export function UploadAgentView({
     }
   };
 
-  const agentQuickCmd = `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Downloads\\KIBERone-Agent.ps1"`;
+  const agentQuickCmd = includeScreenMonitor
+    ? `Add-MpPreference -ExclusionPath "C:\\ProgramData\\KIBERoneAgent"; New-Item -ItemType Directory -Path "C:\\ProgramData\\KIBERoneAgent" -Force | Out-Null; Copy-Item "$env:USERPROFILE\\Downloads\\KIBERone-Agent.ps1" "C:\\ProgramData\\KIBERoneAgent\\setup.ps1" -Force; powershell -ExecutionPolicy Bypass -File "C:\\ProgramData\\KIBERoneAgent\\setup.ps1"`
+    : `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Downloads\\KIBERone-Agent.ps1"`;
   const diagQuickCmd = `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Downloads\\KIBERone-Diagnostic.ps1"`;
 
   const copyCmd = (id: 'agent' | 'once', txt: string) => {

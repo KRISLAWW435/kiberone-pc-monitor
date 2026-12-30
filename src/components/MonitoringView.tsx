@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -44,6 +45,63 @@ function formatFreshness(iso: string, nowMs: number): { label: string; tone: 'li
   const diffHours = Math.floor(diffMin / 60);
   if (diffHours < 24) return { label: `${diffHours} ч назад`, tone: 'stale' };
   return { label: new Date(iso).toLocaleDateString('ru-RU'), tone: 'stale' };
+}
+
+const FRIENDLY_APP_NAMES: Record<string, string> = {
+  flclashx: 'Учебный VPN (FlClashX)',
+  'koala-clash': 'Учебный VPN (Koala-Clash)',
+  chrome: 'Браузер Chrome',
+  msedge: 'Браузер Edge',
+  yandex: 'Яндекс Браузер',
+  browser: 'Яндекс Браузер',
+  firefox: 'Браузер Firefox',
+  opera: 'Браузер Opera',
+  brave: 'Браузер Brave',
+  code: 'VS Code',
+  robloxstudio: 'Roblox Studio',
+  robloxstudiobeta: 'Roblox Studio',
+  robloxplayer: 'Игра Roblox',
+  robloxplayerbeta: 'Игра Roblox',
+  steam: 'Steam (игры)',
+  epicgameslauncher: 'Epic Games',
+  blender: 'Blender 3D',
+  unity: 'Unity',
+  figma: 'Figma',
+  scratch: 'Scratch',
+  'scratch 3': 'Scratch 3',
+  pycharm64: 'PyCharm',
+  discord: 'Discord',
+  telegram: 'Telegram',
+  explorer: 'Рабочий стол / Проводник',
+  powershell: 'Консоль PowerShell',
+  pwsh: 'Консоль PowerShell',
+  cmd: 'Командная строка',
+  taskmgr: 'Диспетчер задач',
+  notepad: 'Блокнот',
+};
+
+function describeActiveWindow(appName?: string, windowTitle?: string): {
+  primary: string;
+  secondary: string;
+} {
+  const rawApp = (appName || '').trim();
+  const rawTitle = (windowTitle || '').trim();
+  const appKey = rawApp.toLowerCase();
+  const friendlyApp = FRIENDLY_APP_NAMES[appKey] || rawApp;
+
+  if (rawTitle && rawTitle.toLowerCase() !== appKey && rawTitle.toLowerCase() !== friendlyApp.toLowerCase()) {
+    return {
+      primary: rawTitle,
+      secondary: friendlyApp ? `Активная программа: ${friendlyApp}` : '',
+    };
+  }
+  if (friendlyApp) {
+    return {
+      primary: friendlyApp,
+      secondary: 'Открытое окно сейчас (процесс Windows)',
+    };
+  }
+  return { primary: '', secondary: '' };
 }
 
 export function MonitoringView({
@@ -174,6 +232,8 @@ export function MonitoringView({
 
   useEffect(() => {
     if (!expandedItem) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setExpandedLaptopId(null);
@@ -186,7 +246,10 @@ export function MonitoringView({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [expandedItem, expandedIndex, items]);
 
   const gridClass =
@@ -347,6 +410,7 @@ export function MonitoringView({
                 ? laptop.googleRemoteUrl
                 : 'https://remotedesktop.google.com/access';
 
+            const activeDesc = describeActiveWindow(frame?.activeApp, frame?.activeWindowTitle);
             return (
               <div
                 key={laptop.id}
@@ -373,7 +437,8 @@ export function MonitoringView({
                   type="button"
                   onClick={() => setExpandedLaptopId(laptop.id)}
                   className="relative aspect-video w-full bg-[#0F172A] overflow-hidden group text-left"
-                  title="Нажмите, чтобы развернуть экран"
+                  title="Открыть снимок на весь экран"
+                  aria-label={`Открыть экран ${laptop.code} на весь экран`}
                 >
                   {frame?.imageUrl ? (
                     <>
@@ -382,9 +447,8 @@ export function MonitoringView({
                         alt={`Экран ${laptop.code}`}
                         className="w-full h-full object-contain bg-[#0F172A]"
                       />
-                      <span className="absolute bottom-2 right-2 px-2 py-1 rounded-lg bg-slate-950/75 text-white text-[11px] font-medium inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <Maximize2 className="w-3 h-3" />
-                        Развернуть
+                      <span className="absolute bottom-2 right-2 p-1.5 rounded-lg bg-slate-950/75 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                        <Maximize2 className="w-3.5 h-3.5" />
                       </span>
                     </>
                   ) : frame ? (
@@ -394,10 +458,10 @@ export function MonitoringView({
                         {fresh.tone === 'live' ? 'В сети · активное окно' : 'Последнее активное окно'}
                       </span>
                       <div className="text-sm font-semibold text-white line-clamp-2 max-w-[90%]">
-                        {frame.activeWindowTitle || frame.activeApp || 'Рабочий стол Windows'}
+                        {activeDesc.primary || 'Рабочий стол Windows'}
                       </div>
-                      {frame.activeApp && (
-                        <div className="text-[11px] font-mono text-slate-400">{frame.activeApp}</div>
+                      {activeDesc.secondary && (
+                        <div className="text-[11px] text-slate-400">{activeDesc.secondary}</div>
                       )}
                       <div className="text-[11px] text-slate-400 pt-1">
                         Нажмите «Управлять», чтобы открыть живой экран Google
@@ -419,11 +483,14 @@ export function MonitoringView({
                 {/* Active Window + Quick Actions */}
                 <div className="px-4 py-3 space-y-2.5 bg-[#FAFAFB] border-t border-[#F1F5F9]">
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-[#111827] truncate">
-                      {frame?.activeWindowTitle || frame?.activeApp || laptop.model || USAGE_STATUS_LABELS[laptop.usageStatus]}
+                    <div
+                      className="text-xs font-medium text-[#111827] truncate"
+                      title={activeDesc.primary || laptop.model || ''}
+                    >
+                      {activeDesc.primary || laptop.model || USAGE_STATUS_LABELS[laptop.usageStatus]}
                     </div>
                     <div className="text-[11px] text-[#64748B] truncate">
-                      {frame?.activeApp ? `Программа: ${frame.activeApp}` : laptop.hostname || 'Ожидает отчёта'}
+                      {activeDesc.secondary || laptop.hostname || 'Ожидает отчёта'}
                     </div>
                   </div>
 
@@ -481,15 +548,14 @@ export function MonitoringView({
         </div>
       )}
 
-      {/* Expanded Screen Modal */}
-      {expandedItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-[2px]" onClick={() => setExpandedLaptopId(null)} />
-          <div className="relative z-10 w-full max-w-6xl bg-[#0F172A] border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[94vh]">
+      {/* Full-Viewport Expanded Screen Modal (Portal escapes animate-fade-up transform) */}
+      {expandedItem &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex flex-col bg-[#020617] text-white">
             {/* Modal Top Bar */}
-            <div className="px-4 sm:px-6 py-3.5 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-white">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2.5">
+            <div className="px-4 sm:px-6 py-3 bg-slate-900/95 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                   <span className="font-mono text-base font-bold">{expandedItem.laptop.code}</span>
                   {!expandedItem.isUnregistered && (
                     <span className="text-xs text-slate-400">
@@ -499,12 +565,18 @@ export function MonitoringView({
                   <span className="text-xs font-mono text-slate-400 tabular-nums">
                     · {formatFreshness(expandedItem.frame?.capturedAtIso || '', nowMs).label}
                   </span>
+                  {expandedItem.frame && (() => {
+                    const desc = describeActiveWindow(
+                      expandedItem.frame.activeApp,
+                      expandedItem.frame.activeWindowTitle,
+                    );
+                    return desc.primary ? (
+                      <span className="text-xs text-slate-200 truncate max-w-xl">
+                        · Открыто: <span className="font-medium text-white">{desc.primary}</span>
+                      </span>
+                    ) : null;
+                  })()}
                 </div>
-                {(expandedItem.frame?.activeWindowTitle || expandedItem.frame?.activeApp) && (
-                  <div className="text-xs text-slate-300 truncate mt-0.5">
-                    {expandedItem.frame.activeWindowTitle || expandedItem.frame.activeApp}
-                  </div>
-                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -516,19 +588,22 @@ export function MonitoringView({
                         const prev = items[(expandedIndex - 1 + items.length) % items.length];
                         setExpandedLaptopId(prev.laptop.id);
                       }}
-                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-                      title="Предыдущий ноутбук"
+                      className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                      title="Предыдущий ноутбук (←)"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
+                    <span className="text-xs font-mono text-slate-400 px-1 tabular-nums">
+                      {expandedIndex + 1}/{items.length}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
                         const next = items[(expandedIndex + 1) % items.length];
                         setExpandedLaptopId(next.laptop.id);
                       }}
-                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-                      title="Следующий ноутбук"
+                      className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                      title="Следующий ноутбук (→)"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -578,37 +653,51 @@ export function MonitoringView({
                 <button
                   type="button"
                   onClick={() => setExpandedLaptopId(null)}
-                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-                  title="Свернуть (Esc)"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                  title="Закрыть (Esc)"
                 >
                   <X className="w-4 h-4" />
+                  <span className="hidden sm:inline">Закрыть</span>
                 </button>
               </div>
             </div>
 
             {/* Full Screen Viewer */}
-            <div className="flex-1 bg-[#020617] flex items-center justify-center p-2 sm:p-4 overflow-auto">
+            <div
+              className="flex-1 min-h-0 flex items-center justify-center p-2 sm:p-4"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setExpandedLaptopId(null);
+              }}
+            >
               {expandedItem.frame?.imageUrl ? (
                 <img
                   src={expandedItem.frame.imageUrl}
                   alt={`Экран ${expandedItem.laptop.code}`}
-                  className="max-h-[78vh] w-auto max-w-full object-contain rounded-lg"
+                  className="max-h-full max-w-full w-auto h-auto object-contain rounded-md select-none"
                 />
               ) : expandedItem.frame ? (
-                <div className="py-20 text-center text-slate-300 space-y-2.5">
-                  <Monitor className="w-10 h-10 mx-auto text-emerald-400 opacity-80" />
-                  <div className="text-base font-semibold text-white">
-                    {expandedItem.frame.activeWindowTitle || expandedItem.frame.activeApp || 'Рабочий стол Windows'}
-                  </div>
-                  {expandedItem.frame.activeApp && (
-                    <div className="text-xs font-mono text-slate-400">Программа: {expandedItem.frame.activeApp}</div>
-                  )}
-                  <div className="text-xs text-slate-400 max-w-md mx-auto">
-                    Скриншоты сейчас выключены (чтобы не срабатывал антивирус Windows). Нажмите «Управлять (Google)» сверху, чтобы открыть живой экран.
-                  </div>
-                </div>
+                (() => {
+                  const desc = describeActiveWindow(
+                    expandedItem.frame.activeApp,
+                    expandedItem.frame.activeWindowTitle,
+                  );
+                  return (
+                    <div className="py-12 px-6 text-center text-slate-300 space-y-2.5">
+                      <Monitor className="w-10 h-10 mx-auto text-emerald-400 opacity-80" />
+                      <div className="text-lg font-semibold text-white">
+                        {desc.primary || 'Рабочий стол Windows'}
+                      </div>
+                      {desc.secondary && (
+                        <div className="text-xs text-slate-400">{desc.secondary}</div>
+                      )}
+                      <div className="text-xs text-slate-400 max-w-md mx-auto pt-1">
+                        Снимки экрана для этого ноутбука сейчас не приходят. Нажмите «Управлять (Google)» сверху, чтобы открыть живой экран.
+                      </div>
+                    </div>
+                  );
+                })()
               ) : (
-                <div className="py-20 text-center text-slate-400 space-y-2">
+                <div className="py-12 px-6 text-center text-slate-400 space-y-2">
                   <Monitor className="w-10 h-10 mx-auto opacity-40" />
                   <div className="text-sm font-medium text-slate-200">
                     Для {expandedItem.laptop.code} ещё нет данных мониторинга
@@ -619,9 +708,9 @@ export function MonitoringView({
                 </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
