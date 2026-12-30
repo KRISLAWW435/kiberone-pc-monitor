@@ -93,12 +93,14 @@ import { TrashView } from './components/TrashView';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from './lib/firebase';
 import {
+  RETENTION_DAYS,
   countLocalMigratableData,
   createCommandDoc,
   createReportDoc,
   deleteLaptopDoc,
   fetchLaptopReports,
   migrateLocalStateToFirestore,
+  pruneOldCloudRecords,
   subscribeToSchoolCollections,
   updateCommandStatusDoc,
   updateLaptopHeartbeatDoc,
@@ -131,6 +133,7 @@ interface ToastState {
 const IGNORED_REPORTS_KEY = 'kiberone_ignored_reports_v1';
 const LAST_SYNC_KEY = 'kiberone_last_sync_v1';
 const OVERRIDE_MIGRATION_KEY = 'kiberone_override_cleanup_v1';
+const LAST_CLEANUP_KEY = 'kiberone_last_cleanup_date_v1';
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -186,8 +189,8 @@ function mergeIncomingActivity(
   prev: ActivityLogRecord[],
   incoming: SyncActivityEntry[],
   laptopsList: LaptopRecord[],
-): { next: ActivityLogRecord[]; changed: boolean } {
-  if (incoming.length === 0) return { next: prev, changed: false };
+): { next: ActivityLogRecord[]; changed: boolean; touched: ActivityLogRecord[] } {
+  if (incoming.length === 0) return { next: prev, changed: false, touched: [] };
   const hostMap = new Map<string, LaptopRecord>();
   for (const lap of laptopsList) {
     if (!lap.deletedAtIso && lap.hostname) {
@@ -214,6 +217,7 @@ function mergeIncomingActivity(
   }
 
   let changed = false;
+  const touched: ActivityLogRecord[] = [];
   for (const item of incoming) {
     const upperHost = item.hostname.toUpperCase();
     const matchedLap = hostMap.get(upperHost);
@@ -236,7 +240,7 @@ function mergeIncomingActivity(
         existing.laptopId !== laptopId ||
         existing.laptopCode !== laptopCode;
       if (needsUpdate) {
-        byKey.set(key, {
+        const updatedRow: ActivityLogRecord = {
           ...existing,
           laptopId,
           laptopCode,
@@ -248,11 +252,13 @@ function mergeIncomingActivity(
             item.lastSeenAtIso && item.lastSeenAtIso > (existing.lastSeenAtIso || '')
               ? item.lastSeenAtIso
               : existing.lastSeenAtIso,
-        });
+        };
+        byKey.set(key, updatedRow);
+        touched.push(updatedRow);
         changed = true;
       }
     } else {
-      byKey.set(key, {
+      const createdRow: ActivityLogRecord = {
         id: makeId('act'),
         ownerId: 'local',
         laptopId,
@@ -266,14 +272,18 @@ function mergeIncomingActivity(
         minutes: item.minutes,
         startedAtIso: item.startedAtIso || undefined,
         lastSeenAtIso: item.lastSeenAtIso || item.startedAtIso || undefined,
-      });
+      };
+      byKey.set(key, createdRow);
+      touched.push(createdRow);
       changed = true;
     }
   }
 
-  if (!changed) return { next: prev, changed: false };
+  if (!changed) return { next: prev, changed: false, touched: [] };
 
+  const cutoffDate = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const sorted = Array.from(byKey.values())
+    .filter((row) => !row.date || row.date >= cutoffDate)
     .sort((a, b) => {
       const aKey = a.startedAtIso || `${a.date}T00:00:00`;
       const bKey = b.startedAtIso || `${b.date}T00:00:00`;
@@ -281,7 +291,7 @@ function mergeIncomingActivity(
     })
     .slice(0, 800);
 
-  return { next: sorted, changed: true };
+  return { next: sorted, changed: true, touched };
 }
 
 const CARD_NODE_ICONS: Record<'battery' | 'disk' | 'system' | 'security', typeof BatteryCharging> = {
@@ -404,6 +414,8 @@ function DashboardApp() {
   const [autoRefreshScreens, setAutoRefreshScreens] = useState(true);
   const [lastScreenPollAtIso, setLastScreenPollAtIso] = useState('');
   const lastHeartbeatPushRef = useRef<Record<string, { atMs: number; sig: string }>>({});
+  const lastActivityPushSigRef = useRef<Record<string, string>>({});
+  const cloudActivityIdsRef = useRef<Set<string>>(new Set());
 
   // Activity filter & refresh state
   const [activityLaptopFilter, setActivityLaptopFilter] = useState<string>('all');
@@ -502,10 +514,21 @@ function DashboardApp() {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
       if (code === 'auth/unauthorized-domain') {
-        notify('Этот домен не добавлен в Authorized domains в Firebase Console.', 'error');
+        notify('Этот адрес сайта ещё не разрешён для входа Google.', 'error');
         return;
       }
-      notify('Не удалось войти через Google. Проверьте всплывающие окна браузера.', 'error');
+      if (code === 'auth/popup-blocked') {
+        notify('Браузер заблокировал окно входа Google. Разрешите всплывающие окна и повторите.', 'error');
+        return;
+      }
+      if (
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/web-storage-unsupported'
+      ) {
+        notify('Откройте сайт напрямую в Safari или Chrome (не внутри мессенджера), чтобы войти.', 'error');
+        return;
+      }
+      notify('Не удалось войти через Google. Проверьте всплывающие окна или откройте сайт в Safari/Chrome.', 'error');
     }
   }, [notify]);
 
@@ -652,10 +675,12 @@ function DashboardApp() {
         }
       },
       onActivityLogs: (cloudLogs) => {
+        const nextIds = new Set(cloudLogs.map((a) => a.id));
+        cloudActivityIdsRef.current = nextIds;
         setCloudKnownIds((prev) => ({
           ...prev,
           hydrated: true,
-          activityLogs: new Set(cloudLogs.map((a) => a.id)),
+          activityLogs: nextIds,
         }));
         if (cloudLogs.length > 0 || cloudHydratedRef.current.activityLogs) {
           cloudHydratedRef.current.activityLogs = true;
@@ -710,6 +735,40 @@ function DashboardApp() {
     };
   }, [authReady, activeUid, activeEmail, selectedLaptopId]);
 
+  // Automatic 15-day retention cleanup (runs at most once per calendar day)
+  useEffect(() => {
+    if (!authReady || !activeUid || !cloudKnownIds.hydrated) return;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    try {
+      if (localStorage.getItem(LAST_CLEANUP_KEY) === todayStr) return;
+      localStorage.setItem(LAST_CLEANUP_KEY, todayStr);
+    } catch {
+      return;
+    }
+
+    const cutoffDate = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    setActivityLogs((prev) => {
+      const kept = prev.filter((row) => !row.date || row.date >= cutoffDate);
+      return kept.length === prev.length ? prev : kept;
+    });
+
+    const lapIds = Array.from(cloudKnownIds.laptops);
+    if (lapIds.length === 0) return;
+
+    pruneOldCloudRecords(activeUid, activeEmail, lapIds)
+      .then((res) => {
+        if (res.deletedActivity > 0 || res.deletedReports > 0) {
+          const parts: string[] = [];
+          if (res.deletedActivity > 0) parts.push(`активность: ${res.deletedActivity}`);
+          if (res.deletedReports > 0) parts.push(`отчёты: ${res.deletedReports}`);
+          notify(`Автоочистка (старше ${RETENTION_DAYS} дней) — удалено (${parts.join(', ')})`, 'info');
+        }
+      })
+      .catch(() => {
+        // Non-fatal background maintenance
+      });
+  }, [authReady, activeUid, activeEmail, cloudKnownIds.hydrated, cloudKnownIds.laptops, notify]);
+
   const localMigrationSummary = useMemo(
     () => countLocalMigratableData(currentPersistedState, authUser ? cloudKnownIds : undefined),
     [currentPersistedState, authUser, cloudKnownIds],
@@ -742,6 +801,32 @@ function DashboardApp() {
       }
     },
     [authUser, notify, reportCloudError],
+  );
+
+  const pushLinkedActivityLogs = useCallback(
+    (records: ActivityLogRecord[], laptopsList: LaptopRecord[], maxCount = 25) => {
+      const uid = auth.currentUser?.emailVerified ? auth.currentUser.uid : '';
+      if (!uid || records.length === 0) return;
+      const realIds = new Set(laptopsList.filter((l) => !l.deletedAtIso).map((l) => l.id));
+      let pushed = 0;
+      for (const row of records) {
+        if (pushed >= maxCount) break;
+        if (!realIds.has(row.laptopId)) continue;
+        const sig = `${row.laptopId}|${row.minutes}|${row.lastSeenAtIso || ''}|${row.windowTitle || ''}`;
+        if (lastActivityPushSigRef.current[row.id] === sig) continue;
+        lastActivityPushSigRef.current[row.id] = sig;
+        pushed += 1;
+        const knownExists = cloudActivityIdsRef.current.has(row.id);
+        upsertActivityLogDoc(row, uid, knownExists)
+          .then(() => {
+            cloudActivityIdsRef.current.add(row.id);
+          })
+          .catch(() => {
+            delete lastActivityPushSigRef.current[row.id];
+          });
+      }
+    },
+    [],
   );
 
   const touchUpdatedAt = useCallback(() => {
@@ -1156,6 +1241,7 @@ function DashboardApp() {
           if (merged.changed) {
             activityChanged = true;
             setActivityLogs(merged.next);
+            pushLinkedActivityLogs(merged.touched, workingLaptops);
           }
         }
 
@@ -1183,7 +1269,7 @@ function DashboardApp() {
         setSyncingAgent(false);
       }
     },
-    [buildRecordFromParsed, notify, touchUpdatedAt],
+    [buildRecordFromParsed, notify, pushLinkedActivityLogs, touchUpdatedAt],
   );
 
   const refreshScreens = useCallback(
@@ -1251,12 +1337,13 @@ function DashboardApp() {
         }
         setFolderPermissionNeeded(false);
         const incoming = await readSyncActivity(handle);
-        let changed = false;
-        setActivityLogs((prev) => {
-          const merged = mergeIncomingActivity(prev, incoming, currentStateRef.current.laptops);
-          changed = merged.changed;
-          return merged.next;
-        });
+        const currLaptops = currentStateRef.current.laptops;
+        const merged = mergeIncomingActivity(currentStateRef.current.activityLogs, incoming, currLaptops);
+        const changed = merged.changed;
+        if (changed) {
+          setActivityLogs(merged.next);
+          pushLinkedActivityLogs(merged.touched, currLaptops);
+        }
         if (!silent) {
           notify(
             changed ? 'Журнал активности обновлён' : 'Новых записей активности пока нет',
@@ -1269,7 +1356,7 @@ function DashboardApp() {
         setSyncingActivity(false);
       }
     },
-    [notify],
+    [notify, pushLinkedActivityLogs],
   );
 
   // Refresh activity quietly when switching to the Activity tab
@@ -2239,10 +2326,11 @@ function DashboardApp() {
                 <button
                   type="button"
                   onClick={() => setAddModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  aria-label="Добавить ноутбук"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Plus className="w-4 h-4" />
-                  Добавить ноутбук
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Добавить ноутбук</span>
                 </button>
               </HoverTooltip>
             )}
@@ -2754,6 +2842,9 @@ function DashboardApp() {
               onConnectFolder={handleConnectFolder}
               onOpenLaptop={(id) => openLaptopPage(id)}
               onGoToAgent={() => setSection('agent')}
+              canConnectFolder={supportsDirectoryPicker()}
+              isSignedIn={Boolean(authUser)}
+              onSignIn={handleGoogleSignIn}
             />
           )}
 
@@ -2819,6 +2910,130 @@ function DashboardApp() {
               onRefreshActivity={() => refreshActivity(false)}
               onOpenLaptopById={(id) => openLaptopPage(id)}
               onGoToAgent={() => setSection('agent')}
+              onLinkHostToLaptop={async (hostname, laptopId) => {
+                const target = activeLaptops.find((l) => l.id === laptopId);
+                if (!target) return;
+                const upper = hostname.trim().toUpperCase();
+                const updatedLaptop: LaptopRecord = target.hostname
+                  ? target
+                  : { ...target, hostname: hostname.trim() };
+                if (!target.hostname) {
+                  await handleSaveLaptop(target.id, { hostname: hostname.trim() });
+                }
+                const relinked: ActivityLogRecord[] = [];
+                const activeIds = new Set(activeLaptops.map((l) => l.id));
+                const nextLogs = activityLogs.map((row) => {
+                  const rowHost = (row.hostname || row.laptopCode || '').trim().toUpperCase();
+                  if (row.laptopId === `host_${upper}` || (!activeIds.has(row.laptopId) && rowHost === upper)) {
+                    const nextRow: ActivityLogRecord = {
+                      ...row,
+                      laptopId: target.id,
+                      laptopCode: target.code,
+                      locationKey: target.locationKey,
+                      hostname: row.hostname || hostname.trim(),
+                    };
+                    relinked.push(nextRow);
+                    return nextRow;
+                  }
+                  return row;
+                });
+                setActivityLogs(nextLogs);
+                touchUpdatedAt();
+                pushLinkedActivityLogs(
+                  relinked,
+                  [...activeLaptops.filter((l) => l.id !== target.id), updatedLaptop],
+                  40,
+                );
+                notify(`Привязано к ${target.code}: ${relinked.length} записей`, 'success');
+              }}
+              onCreateLaptopForHost={async (hostname, locationKey) => {
+                const cleanHost = hostname.trim();
+                const upper = cleanHost.toUpperCase();
+                const usedNums = new Set(
+                  activeLaptops
+                    .map((l) => l.code.match(/(\d+)$/))
+                    .filter((m): m is RegExpMatchArray => Boolean(m))
+                    .map((m) => Number(m[1])),
+                );
+                let nextNum = 1;
+                while (usedNums.has(nextNum)) nextNum += 1;
+                const code = `NB-${String(nextNum).padStart(2, '0')}`;
+                const nowIso = new Date().toISOString();
+                const newLap: LaptopRecord = {
+                  id: makeId('lap'),
+                  ownerId: auth.currentUser?.uid || 'local',
+                  code,
+                  locationKey,
+                  usageStatus: 'active',
+                  hostname: cleanHost,
+                  chassisType: 'dark_office',
+                  identifyingMarks: '',
+                  model: 'Новый ПК (из журнала активности)',
+                  os: '',
+                  cpu: '',
+                  gpu: '',
+                  ramGb: 8,
+                  diskTotalGb: 0,
+                  ssdFreeGb: 0,
+                  batteryWearPct: 0,
+                  batteryCycles: 0,
+                  powerOnline: true,
+                  powerTier: 'medium',
+                  healthStatus: 'green',
+                  autoHealthStatus: 'green',
+                  manualOverrideReason: '',
+                  summaryShort: 'Карточка создана из журнала активности. Запустите полный отчёт агента для характеристик.',
+                  summaryMaster: '',
+                  upgradeAdvice: '',
+                  defenderStatus: 'Не проверено',
+                  unsecuredAccount: false,
+                  smartWarning: false,
+                  criticalErrorsCount: 0,
+                  flags: [],
+                  actionsForCoord: [],
+                  actionsForMaster: [],
+                  installedGames: [],
+                  startupItems: [],
+                  compatibility: {},
+                  manualCheck: DEFAULT_MANUAL_CHECK,
+                  rawReportSnippet: '',
+                  agentConnected: true,
+                  lastSeenAtIso: nowIso,
+                  lastReportAtIso: '',
+                };
+                setLaptops((prev) =>
+                  [...prev, newLap].sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
+                );
+                const relinked: ActivityLogRecord[] = [];
+                const activeIds = new Set(activeLaptops.map((l) => l.id));
+                const nextLogs = activityLogs.map((row) => {
+                  const rowHost = (row.hostname || row.laptopCode || '').trim().toUpperCase();
+                  if (row.laptopId === `host_${upper}` || (!activeIds.has(row.laptopId) && rowHost === upper)) {
+                    const nextRow: ActivityLogRecord = {
+                      ...row,
+                      laptopId: newLap.id,
+                      laptopCode: newLap.code,
+                      locationKey: newLap.locationKey,
+                      hostname: row.hostname || cleanHost,
+                    };
+                    relinked.push(nextRow);
+                    return nextRow;
+                  }
+                  return row;
+                });
+                setActivityLogs(nextLogs);
+                touchUpdatedAt();
+                const uid = auth.currentUser?.emailVerified ? auth.currentUser.uid : '';
+                if (uid) {
+                  try {
+                    await upsertLaptopDoc(newLap, uid, false);
+                    pushLinkedActivityLogs(relinked, [...activeLaptops, newLap], 40);
+                  } catch (err) {
+                    reportCloudError(err);
+                  }
+                }
+                notify(`Создана карточка ${code} и привязано записей: ${relinked.length}`, 'success');
+              }}
             />
           )}
 
@@ -2835,7 +3050,7 @@ function DashboardApp() {
       </div>
 
       {/* Mobile Bottom Nav */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 h-14 bg-white border-t border-[#E5E7EB] flex items-center justify-around overflow-x-auto z-30 no-print">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 min-h-14 bg-white border-t border-[#E5E7EB] flex items-center justify-start sm:justify-around overflow-x-auto px-1 pb-[env(safe-area-inset-bottom)] z-30 no-print">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
@@ -2848,11 +3063,11 @@ function DashboardApp() {
                 else if (section === 'laptops' && selectedLaptopId) closeLaptopPage();
                 setSection(item.id);
               }}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium px-2 py-1 ${
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium px-2.5 py-1.5 shrink-0 min-w-[60px] ${
                 active ? 'text-[#2563EB]' : 'text-[#64748B]'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-4 h-4 shrink-0" />
               <span className="whitespace-nowrap">{item.label.split(' ')[0]}</span>
             </button>
           );
@@ -2882,7 +3097,7 @@ function DashboardApp() {
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-16 lg:bottom-6 right-4 sm:right-6 z-50 no-print">
+        <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] lg:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-50 no-print flex justify-end pointer-events-none">
           <div
             className={`px-4 py-2.5 rounded-xl text-sm font-medium shadow-lg border ${
               toast.tone === 'success'

@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, AlertTriangle, Clock, Globe, RefreshCw } from 'lucide-react';
+import { Activity, AlertTriangle, Clock, Globe, Link2, Plus, RefreshCw } from 'lucide-react';
 import {
   LOCATION_LABELS,
   type ActivityLogRecord,
@@ -26,6 +26,8 @@ interface ActivityViewProps {
   onRefreshActivity: () => void;
   onOpenLaptopById: (id: string) => void;
   onGoToAgent: () => void;
+  onLinkHostToLaptop?: (hostname: string, laptopId: string) => void;
+  onCreateLaptopForHost?: (hostname: string, locationKey: LocationKey) => void;
 }
 
 const CAT_LABELS: Record<ActivityLogRecord['category'], string> = {
@@ -101,10 +103,40 @@ export function ActivityView({
   onRefreshActivity,
   onOpenLaptopById,
   onGoToAgent,
+  onLinkHostToLaptop,
+  onCreateLaptopForHost,
 }: ActivityViewProps) {
   const [locFilter, setLocFilter] = useState<'all' | LocationKey>('all');
   const [dateFilter, setDateFilter] = useState<string>('all');
   const [catFilter, setCatFilter] = useState<'all' | ActivityLogRecord['category']>('all');
+  const [linkTargets, setLinkTargets] = useState<Record<string, string>>({});
+  const [createLocs, setCreateLocs] = useState<Record<string, LocationKey>>({});
+  const [showAllUnlinked, setShowAllUnlinked] = useState(false);
+
+  const laptopIdSet = useMemo(() => new Set(laptops.map((l) => l.id)), [laptops]);
+
+  const unlinkedHosts = useMemo(() => {
+    const map = new Map<string, { hostname: string; count: number; lastDate: string }>();
+    for (const row of logs) {
+      if (laptopIdSet.has(row.laptopId)) continue;
+      const host = (row.hostname || row.laptopCode || '').trim();
+      if (!host) continue;
+      const key = host.toUpperCase();
+      const prev = map.get(key);
+      if (prev) {
+        prev.count += 1;
+        if (row.date && row.date > prev.lastDate) prev.lastDate = row.date;
+      } else {
+        map.set(key, { hostname: host, count: 1, lastDate: row.date || '' });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [logs, laptopIdSet]);
+
+  const totalUnlinkedCount = useMemo(
+    () => unlinkedHosts.reduce((sum, item) => sum + item.count, 0),
+    [unlinkedHosts],
+  );
 
   const availableLaptops = useMemo(() => {
     const map = new Map<string, { id: string; code: string; label: string; locationKey: LocationKey }>();
@@ -313,6 +345,117 @@ export function ActivityView({
         </div>
       </div>
 
+      {/* Unlinked PCs banner (logs whose hostname is not attached to any laptop card yet) */}
+      {unlinkedHosts.length > 0 && (onLinkHostToLaptop || onCreateLaptopForHost) && (
+        <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <Link2 className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-semibold text-[#111827]">
+                  Найдены записи без карточки ноутбука ({totalUnlinkedCount} записей · {unlinkedHosts.length} ПК)
+                </div>
+                <p className="text-xs text-[#475569] mt-0.5">
+                  Привяжите имя компьютера к существующей карточке или создайте новую — после этого записи автоматически попадут в аккаунт и будут видны с телефона.
+                </p>
+              </div>
+            </div>
+            {unlinkedHosts.length > 4 && (
+              <button
+                type="button"
+                onClick={() => setShowAllUnlinked((v) => !v)}
+                className="text-xs font-medium text-[#1D4ED8] hover:underline whitespace-nowrap"
+              >
+                {showAllUnlinked ? 'Свернуть' : `Показать все (${unlinkedHosts.length})`}
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {(showAllUnlinked ? unlinkedHosts : unlinkedHosts.slice(0, 4)).map((item) => {
+              const key = item.hostname.toUpperCase();
+              const selectedTarget = linkTargets[key] || '';
+              const targetLoc: LocationKey =
+                createLocs[key] || (locFilter === 'mongora' ? 'mongora' : 'pobeda');
+
+              return (
+                <div
+                  key={key}
+                  className="bg-white border border-blue-100 rounded-xl px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-xs font-semibold text-[#111827] truncate">
+                      {item.hostname}
+                    </div>
+                    <div className="text-[11px] text-[#64748B] tabular-nums">
+                      Записей: {item.count}
+                      {item.lastDate ? ` · последняя ${formatDateRu(item.lastDate)}` : ''}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onLinkHostToLaptop && laptops.length > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          aria-label={`Выбрать ноутбук для ${item.hostname}`}
+                          value={selectedTarget}
+                          onChange={(e) =>
+                            setLinkTargets((prev) => ({ ...prev, [key]: e.target.value }))
+                          }
+                          className="px-2.5 py-1.5 text-xs bg-white border border-[#E5E7EB] rounded-lg text-[#111827] max-w-[170px]"
+                        >
+                          <option value="">Выбрать ноутбук…</option>
+                          {laptops.map((lap) => (
+                            <option key={lap.id} value={lap.id}>
+                              {lap.code} · {LOCATION_LABELS[lap.locationKey]}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!selectedTarget}
+                          onClick={() => onLinkHostToLaptop(item.hostname, selectedTarget)}
+                          className="px-3 py-1.5 text-xs font-medium bg-[#111827] text-white rounded-lg hover:bg-[#1E293B] disabled:opacity-40 whitespace-nowrap"
+                        >
+                          Привязать
+                        </button>
+                      </div>
+                    )}
+
+                    {onCreateLaptopForHost && (
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          aria-label={`Локация для ${item.hostname}`}
+                          value={targetLoc}
+                          onChange={(e) =>
+                            setCreateLocs((prev) => ({
+                              ...prev,
+                              [key]: e.target.value === 'mongora' ? 'mongora' : 'pobeda',
+                            }))
+                          }
+                          className="px-2 py-1.5 text-xs bg-[#F8FAFC] border border-[#E5E7EB] rounded-lg text-[#111827]"
+                        >
+                          <option value="pobeda">Победа</option>
+                          <option value="mongora">Монгора</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => onCreateLaptopForHost(item.hostname, targetLoc)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] whitespace-nowrap"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Создать карточку
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center">
           <div className="w-12 h-12 rounded-xl bg-[#F3F4F6] text-[#64748B] flex items-center justify-center mx-auto mb-3">
@@ -402,7 +545,7 @@ export function ActivityView({
 
           {/* Main Grid: Timeline Table + Top Chart */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            <div className="xl:col-span-7 bg-white border border-[#E5E7EB] rounded-2xl p-6 overflow-hidden">
+            <div className="xl:col-span-7 bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-6 overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <h3 className="text-base font-semibold text-[#111827]">
                   Журнал активности по времени
@@ -445,13 +588,22 @@ export function ActivityView({
                             )}
                           </td>
                           <td className="py-3 pr-3 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => onOpenLaptopById(row.laptopId)}
-                              className="font-mono text-xs font-semibold text-[#2563EB] hover:underline"
-                            >
-                              {row.laptopCode}
-                            </button>
+                            {laptopIdSet.has(row.laptopId) ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenLaptopById(row.laptopId)}
+                                className="font-mono text-xs font-semibold text-[#2563EB] hover:underline"
+                              >
+                                {row.laptopCode}
+                              </button>
+                            ) : (
+                              <span
+                                className="font-mono text-xs text-[#64748B]"
+                                title="Карточка ноутбука ещё не привязана"
+                              >
+                                {row.laptopCode}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 pr-3 min-w-[200px] max-w-[340px]">
                             <div className="flex items-start gap-1.5 text-[#111827] font-medium leading-snug break-words">
@@ -485,7 +637,7 @@ export function ActivityView({
               )}
             </div>
 
-            <div className="xl:col-span-5 bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
+            <div className="xl:col-span-5 bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-base font-semibold text-[#111827]">Топ программ и сайтов</h3>
                 <span className="text-xs text-[#64748B] flex items-center gap-1 whitespace-nowrap">
@@ -495,13 +647,13 @@ export function ActivityView({
               </div>
               <div className="h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData} layout="vertical" margin={{ left: 6, right: 16, top: 4, bottom: 4 }}>
+                  <BarChart data={chartData} layout="vertical" margin={{ left: 2, right: 12, top: 4, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" horizontal={false} />
-                    <XAxis type="number" tick={{ fontSize: 12, fill: '#64748B' }} />
+                    <XAxis type="number" tick={{ fontSize: 11, fill: '#64748B' }} />
                     <YAxis
                       type="category"
                       dataKey="app"
-                      width={135}
+                      width={110}
                       tick={{ fontSize: 11, fill: '#111827' }}
                     />
                     <Tooltip

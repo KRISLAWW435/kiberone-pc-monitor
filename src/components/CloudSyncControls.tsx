@@ -154,7 +154,7 @@ export function AccountHeaderMenu({
       {menuOpen && (
         <div
           role="menu"
-          className="absolute right-0 mt-2 w-64 bg-white border border-[#E5E7EB] rounded-2xl shadow-lg p-2 z-50 space-y-1"
+          className="fixed sm:absolute left-4 right-4 sm:left-auto sm:right-0 top-16 sm:top-auto sm:mt-2 sm:w-64 bg-white border border-[#E5E7EB] rounded-2xl shadow-lg p-2 z-50 space-y-1"
         >
           <div className="px-3 py-2 border-b border-[#F1F5F9]">
             <div className="text-xs font-semibold text-[#111827] truncate">{displayName}</div>

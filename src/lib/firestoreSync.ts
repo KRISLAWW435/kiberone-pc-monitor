@@ -1050,3 +1050,68 @@ export async function migrateLocalStateToFirestore(
 
   return result;
 }
+
+export const RETENTION_DAYS = 15;
+export const MAX_REPORTS_PER_LAPTOP = 15;
+
+export async function pruneOldCloudRecords(
+  uid: string,
+  email: string | null | undefined,
+  laptopIds: string[],
+): Promise<{ deletedActivity: number; deletedReports: number }> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    return { deletedActivity: 0, deletedReports: 0 };
+  }
+  const admin = isAdminEmail(email);
+  const cutoffIso = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const cutoffDate = cutoffIso.slice(0, 10);
+  let deletedActivity = 0;
+  let deletedReports = 0;
+
+  // 1. Prune activity_logs older than RETENTION_DAYS (capped per run)
+  try {
+    const actSnap = await getDocs(scopedQuery('activity_logs', uid, 250, admin));
+    for (const d of actSnap.docs) {
+      if (deletedActivity >= 50) break;
+      const dateStr = String(d.data().date || '');
+      if (dateStr && VALID_DATE_RE.test(dateStr) && dateStr < cutoffDate) {
+        await deleteDoc(doc(db, 'activity_logs', d.id));
+        deletedActivity += 1;
+      }
+    }
+  } catch {
+    // Non-fatal background maintenance
+  }
+
+  // 2. Prune old diagnostic reports per laptop (keep newest 3 always, cap at MAX_REPORTS_PER_LAPTOP)
+  for (const rawLapId of laptopIds.slice(0, 40)) {
+    if (deletedReports >= 40) break;
+    const safeLapId = sanitizeFirestoreId(rawLapId, 'lap');
+    try {
+      const colRef = collection(db, 'laptops', safeLapId, 'reports');
+      const repSnap = await getDocs(
+        admin ? query(colRef, limit(30)) : query(colRef, where('ownerId', '==', uid), limit(30)),
+      );
+      const sorted = repSnap.docs
+        .map((d) => ({ id: d.id, capturedAtIso: String(d.data().capturedAtIso || '') }))
+        .sort((a, b) => b.capturedAtIso.localeCompare(a.capturedAtIso));
+
+      for (let i = 0; i < sorted.length; i++) {
+        if (deletedReports >= 40) break;
+        if (i < 3) continue; // Always keep the 3 latest snapshots as baseline
+        const item = sorted[i];
+        const tooMany = i >= MAX_REPORTS_PER_LAPTOP;
+        const tooOld = Boolean(item.capturedAtIso && item.capturedAtIso < cutoffIso);
+        if (tooMany || tooOld) {
+          await deleteDoc(doc(db, 'laptops', safeLapId, 'reports', item.id));
+          deletedReports += 1;
+        }
+      }
+    } catch {
+      // Non-fatal background maintenance
+    }
+  }
+
+  return { deletedActivity, deletedReports };
+}
+

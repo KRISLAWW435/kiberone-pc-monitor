@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Smartphone,
   X,
 } from 'lucide-react';
 import {
@@ -33,6 +34,9 @@ interface MonitoringViewProps {
   onConnectFolder: () => Promise<void>;
   onOpenLaptop: (laptopId: string) => void;
   onGoToAgent: () => void;
+  canConnectFolder?: boolean;
+  isSignedIn?: boolean;
+  onSignIn?: () => Promise<void>;
 }
 
 function formatFreshness(iso: string, nowMs: number): { label: string; tone: 'live' | 'warm' | 'stale' } {
@@ -117,7 +121,12 @@ export function MonitoringView({
   onConnectFolder,
   onOpenLaptop,
   onGoToAgent,
+  canConnectFolder,
+  isSignedIn = true,
+  onSignIn,
 }: MonitoringViewProps) {
+  const supportsFolderPicker =
+    canConnectFolder ?? (typeof window !== 'undefined' && 'showDirectoryPicker' in window);
   const [locFilter, setLocFilter] = useState<'all' | LocationKey>('all');
   const [onlyWithScreens, setOnlyWithScreens] = useState(false);
   const [cols, setCols] = useState<2 | 3 | 4>(3);
@@ -306,36 +315,40 @@ export function MonitoringView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onToggleAutoRefresh(!autoRefresh)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border transition-colors whitespace-nowrap ${
-                autoRefresh
-                  ? 'bg-blue-50 border-blue-200 text-[#1D4ED8]'
-                  : 'bg-white border-[#E5E7EB] text-[#475569] hover:bg-[#F8FAFC]'
-              }`}
-            >
-              {autoRefresh ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              {autoRefresh ? 'Авто (10 сек) вкл.' : 'Авто выкл.'}
-            </button>
+            {supportsFolderPicker && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onToggleAutoRefresh(!autoRefresh)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border transition-colors whitespace-nowrap ${
+                    autoRefresh
+                      ? 'bg-blue-50 border-blue-200 text-[#1D4ED8]'
+                      : 'bg-white border-[#E5E7EB] text-[#475569] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  {autoRefresh ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  {autoRefresh ? 'Авто (10 сек) вкл.' : 'Авто выкл.'}
+                </button>
 
-            <button
-              type="button"
-              onClick={connectedFolderName ? onRefreshScreens : onConnectFolder}
-              disabled={syncingScreens}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#111827] text-white rounded-xl hover:bg-[#1E293B] disabled:opacity-60 whitespace-nowrap"
-            >
-              {connectedFolderName ? (
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingScreens ? 'animate-spin' : ''}`} />
-              ) : (
-                <FolderOpen className="w-3.5 h-3.5" />
-              )}
-              {connectedFolderName
-                ? folderPermissionNeeded
-                  ? 'Подтвердить доступ'
-                  : 'Обновить сейчас'
-                : 'Подключить папку'}
-            </button>
+                <button
+                  type="button"
+                  onClick={connectedFolderName ? onRefreshScreens : onConnectFolder}
+                  disabled={syncingScreens}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#111827] text-white rounded-xl hover:bg-[#1E293B] disabled:opacity-60 whitespace-nowrap"
+                >
+                  {connectedFolderName ? (
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingScreens ? 'animate-spin' : ''}`} />
+                  ) : (
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  )}
+                  {connectedFolderName
+                    ? folderPermissionNeeded
+                      ? 'Подтвердить доступ'
+                      : 'Обновить сейчас'
+                    : 'Подключить папку'}
+                </button>
+              </>
+            )}
 
             <a
               href="https://remotedesktop.google.com/access"
@@ -374,7 +387,7 @@ export function MonitoringView({
             </label>
           </div>
 
-          <div className="inline-flex items-center p-0.5 bg-[#F3F4F6] rounded-xl text-xs">
+          <div className="hidden md:inline-flex items-center p-0.5 bg-[#F3F4F6] rounded-xl text-xs">
             {([2, 3, 4] as const).map((n) => (
               <button
                 key={n}
@@ -391,22 +404,58 @@ export function MonitoringView({
         </div>
       </div>
 
-      {/* Folder Not Connected or Permission Needed Banner */}
-      {(!connectedFolderName || folderPermissionNeeded) && (
-        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-blue-900">
-            {!connectedFolderName
-              ? 'Живые онлайн-статусы и активные программы видны прямо здесь (в том числе с телефона) после входа в аккаунт. Чтобы видеть также превью-снимки экранов, подключите папку Google Диска (KIBERone_Sync) в Chrome или Edge на компьютере.'
-              : `Папка «${connectedFolderName}» запомнена. Нажмите кнопку справа один раз после обновления страницы, чтобы включить автообновление экранов.`}
+      {/* Phone guide OR Desktop folder banner */}
+      {!supportsFolderPicker ? (
+        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 space-y-2.5">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="flex items-start gap-2.5">
+              <Smartphone className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="text-xs font-semibold text-blue-950">
+                  Как включить мониторинг на телефоне
+                </div>
+                <ol className="text-xs text-blue-900 space-y-1 list-decimal list-inside leading-relaxed">
+                  <li>
+                    {isSignedIn
+                      ? 'Вы вошли в аккаунт — статусы «в сети» (Победа и Монгора) и открытые программы обновляются здесь сами.'
+                      : 'Нажмите «Войти» через Google — появятся живые статусы (Победа и Монгора) и открытые программы.'}
+                  </li>
+                  <li>
+                    Чтобы посмотреть живой экран, нажмите <strong>«Управлять»</strong> на нужной карточке (откроется Удалённый рабочий стол Chrome).
+                  </li>
+                </ol>
+              </div>
+            </div>
+            {!isSignedIn && onSignIn && (
+              <button
+                type="button"
+                onClick={() => {
+                  void onSignIn();
+                }}
+                className="px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
+              >
+                Войти через Google
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={connectedFolderName ? onRefreshScreens : onConnectFolder}
-            className="px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] whitespace-nowrap"
-          >
-            {connectedFolderName ? 'Разрешить доступ' : 'Подключить папку'}
-          </button>
         </div>
+      ) : (
+        (!connectedFolderName || folderPermissionNeeded) && (
+          <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-blue-900">
+              {!connectedFolderName
+                ? 'Живые онлайн-статусы и активные программы видны прямо здесь (в том числе с телефона) после входа в аккаунт. Чтобы видеть также превью-снимки экранов, подключите папку Google Диска (KIBERone_Sync) в Chrome или Edge на компьютере.'
+                : `Папка «${connectedFolderName}» запомнена. Нажмите кнопку справа один раз после обновления страницы, чтобы включить автообновление экранов.`}
+            </div>
+            <button
+              type="button"
+              onClick={connectedFolderName ? onRefreshScreens : onConnectFolder}
+              className="px-4 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] whitespace-nowrap"
+            >
+              {connectedFolderName ? 'Разрешить доступ' : 'Подключить папку'}
+            </button>
+          </div>
+        )
       )}
 
       {/* Screens Grid */}
