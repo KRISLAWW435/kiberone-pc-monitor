@@ -422,92 +422,20 @@ interface AnimatedDesktopCursorProps {
 export function AnimatedDesktopCursor({
   surfaceRef,
   cursorStyle,
-  showTrail,
   paused = false,
 }: AnimatedDesktopCursorProps) {
-  const def = getCursorDef(cursorStyle);
   const enabled = cursorStyle !== 'default' && !paused;
-
   const cursorBoxRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const particlesRef = useRef<TrailParticle[]>([]);
-  const lastSpawnRef = useRef(0);
   const [visible, setVisible] = useState(false);
-  const [clicking, setClicking] = useState(false);
-  const [overTarget, setOverTarget] = useState(false);
 
   useEffect(() => {
     if (!enabled) {
       setVisible(false);
-      setOverTarget(false);
-      particlesRef.current = [];
       return;
     }
 
     const surface = surfaceRef.current;
     if (!surface) return;
-
-    const spawnBurst = (cx: number, cy: number, count: number, burst: boolean) => {
-      if (!showTrail) return;
-      const list = particlesRef.current;
-
-      if (burst) {
-        // Expanding shockwave / reticle ring
-        list.push({
-          kind: def.clickFx === 'slash' ? 'slash' : 'ring',
-          x: cx,
-          y: cy,
-          vx: 0,
-          vy: 0,
-          size: def.clickFx === 'slash' ? 28 : 10,
-          life: 0,
-          maxLife: def.clickFx === 'slash' ? 18 : 24,
-          rot: -0.6 + Math.random() * 0.4,
-          vRot: 0,
-          color: def.trailColors[0] || '#38BDF8',
-          secondaryColor: def.trailColors[2] || '#FFFFFF',
-          shape: def.trailShape,
-        });
-
-        // Persistent click stamp for playful cursors
-        if (def.clickFx === 'paw' || def.clickFx === 'star' || def.clickFx === 'cube' || def.clickFx === 'hiss') {
-          list.push({
-            kind: 'stamp',
-            x: cx + 2,
-            y: cy + 4,
-            vx: 0,
-            vy: -0.15,
-            size: def.clickFx === 'paw' ? 11 : 9,
-            life: 0,
-            maxLife: 88,
-            rot: (Math.random() - 0.5) * 0.45,
-            vRot: 0,
-            color: def.trailColors[0] || '#F472B6',
-            shape: def.clickFx === 'paw' ? 'paw' : def.trailShape,
-          });
-        }
-      }
-
-      for (let i = 0; i < count; i++) {
-        if (list.length > 110) list.shift();
-        const angle = Math.random() * Math.PI * 2;
-        const speed = burst ? 1.5 + Math.random() * 3.1 : 0.4 + Math.random() * 1.1;
-        list.push({
-          kind: 'particle',
-          x: cx + (Math.random() - 0.5) * 8,
-          y: cy + (Math.random() - 0.5) * 8,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - (burst ? 0.6 : 0.25),
-          size: burst ? 5.5 + Math.random() * 5 : 3.8 + Math.random() * 3.8,
-          life: 0,
-          maxLife: burst ? 32 + Math.random() * 14 : 20 + Math.random() * 12,
-          rot: Math.random() * Math.PI * 2,
-          vRot: (Math.random() - 0.5) * 0.16,
-          color: def.trailColors[Math.floor(Math.random() * def.trailColors.length)],
-          shape: def.trailShape,
-        });
-      }
-    };
 
     const onMove = (e: MouseEvent) => {
       const rect = surface.getBoundingClientRect();
@@ -516,242 +444,41 @@ export function AnimatedDesktopCursor({
       if (cursorBoxRef.current) {
         cursorBoxRef.current.style.transform = `translate3d(${x - 4}px, ${y - 4}px, 0)`;
       }
-      const targetEl = e.target as HTMLElement | null;
-      const isTile = Boolean(targetEl?.closest?.('[data-desktop-tile],[data-interactive-prop]'));
-      setOverTarget(isTile);
       setVisible(true);
-      const now = performance.now();
-      if (showTrail && now - lastSpawnRef.current > (isTile ? 22 : 30)) {
-        lastSpawnRef.current = now;
-        spawnBurst(x + 12, y + 12, 1, false);
-      }
     };
 
     const onLeave = () => {
       setVisible(false);
-      setOverTarget(false);
-    };
-
-    const onDown = (e: MouseEvent) => {
-      const rect = surface.getBoundingClientRect();
-      setClicking(true);
-      window.setTimeout(() => setClicking(false), 185);
-      spawnBurst(e.clientX - rect.left + 6, e.clientY - rect.top + 6, 11, true);
     };
 
     surface.addEventListener('mousemove', onMove, { passive: true });
     surface.addEventListener('mouseleave', onLeave);
-    surface.addEventListener('mousedown', onDown);
 
     return () => {
       surface.removeEventListener('mousemove', onMove);
       surface.removeEventListener('mouseleave', onLeave);
-      surface.removeEventListener('mousedown', onDown);
     };
-  }, [enabled, surfaceRef, showTrail, def]);
-
-  // 60fps Canvas loop for animated trails, rings, slashes & stamps
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const surface = surfaceRef.current;
-    if (!enabled || !showTrail || !canvas || !surface) return;
-
-    let rafId = 0;
-    const syncSize = () => {
-      const r = surface.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, Math.floor(r.width * dpr));
-      canvas.height = Math.max(1, Math.floor(r.height * dpr));
-      const ctx = canvas.getContext('2d');
-      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    syncSize();
-    const ro = new ResizeObserver(syncSize);
-    ro.observe(surface);
-
-    const drawHeart = (ctx: CanvasRenderingContext2D, s: number) => {
-      ctx.beginPath();
-      ctx.moveTo(0, s * 0.35);
-      ctx.bezierCurveTo(-s * 0.55, -s * 0.25, -s * 0.9, s * 0.3, 0, s * 0.95);
-      ctx.bezierCurveTo(s * 0.9, s * 0.3, s * 0.55, -s * 0.25, 0, s * 0.35);
-      ctx.fill();
-    };
-
-    const drawPaw = (ctx: CanvasRenderingContext2D, s: number) => {
-      ctx.beginPath();
-      ctx.ellipse(0, s * 0.22, s * 0.45, s * 0.36, 0, 0, Math.PI * 2);
-      ctx.fill();
-      const toes = [
-        [-s * 0.42, -s * 0.28],
-        [0, -s * 0.46],
-        [s * 0.42, -s * 0.28],
-      ];
-      for (const [tx, ty] of toes) {
-        ctx.beginPath();
-        ctx.ellipse(tx, ty, s * 0.19, s * 0.24, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    };
-
-    const drawStar = (ctx: CanvasRenderingContext2D, s: number) => {
-      ctx.beginPath();
-      for (let i = 0; i < 4; i++) {
-        const a = (i * Math.PI) / 2;
-        ctx.lineTo(Math.cos(a) * s, Math.sin(a) * s);
-        ctx.lineTo(Math.cos(a + Math.PI / 4) * s * 0.36, Math.sin(a + Math.PI / 4) * s * 0.36);
-      }
-      ctx.closePath();
-      ctx.fill();
-    };
-
-    const tick = () => {
-      const ctx = canvas.getContext('2d');
-      const r = surface.getBoundingClientRect();
-      if (ctx) {
-        ctx.clearRect(0, 0, r.width, r.height);
-        const list = particlesRef.current;
-        for (let i = list.length - 1; i >= 0; i--) {
-          const p = list[i];
-          p.life += 1;
-          if (p.life >= p.maxLife) {
-            list.splice(i, 1);
-            continue;
-          }
-          p.x += p.vx;
-          p.y += p.vy;
-          p.rot += p.vRot;
-          const progress = p.life / p.maxLife;
-          const alpha = 1 - progress;
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot);
-
-          if (p.kind === 'ring') {
-            ctx.globalAlpha = alpha * 0.85;
-            ctx.strokeStyle = p.color;
-            ctx.lineWidth = Math.max(1.2, 3 * alpha);
-            ctx.beginPath();
-            ctx.arc(0, 0, p.size + progress * 24, 0, Math.PI * 2);
-            ctx.stroke();
-          } else if (p.kind === 'slash') {
-            ctx.globalAlpha = alpha * 0.92;
-            ctx.strokeStyle = p.color;
-            ctx.lineWidth = Math.max(2, 5.5 * alpha);
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.arc(0, 0, p.size + progress * 10, -Math.PI * 0.72, Math.PI * 0.22);
-            ctx.stroke();
-            ctx.strokeStyle = p.secondaryColor || '#FFFFFF';
-            ctx.lineWidth = Math.max(1, 2.5 * alpha);
-            ctx.beginPath();
-            ctx.arc(0, 0, p.size * 0.78 + progress * 12, -Math.PI * 0.65, Math.PI * 0.14);
-            ctx.stroke();
-          } else if (p.kind === 'stamp') {
-            ctx.globalAlpha = Math.min(0.68, alpha * 0.85);
-            ctx.fillStyle = p.color;
-            if (p.shape === 'paw') {
-              drawPaw(ctx, p.size);
-            } else if (p.shape === 'star') {
-              drawStar(ctx, p.size);
-            } else {
-              ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
-            }
-          } else {
-            const sc = 0.65 + alpha * 0.5;
-            ctx.globalAlpha = alpha * 0.9;
-            ctx.fillStyle = p.color;
-            const s = p.size * sc;
-            if (p.shape === 'heart') {
-              drawHeart(ctx, s);
-            } else if (p.shape === 'star') {
-              drawStar(ctx, s);
-            } else if (p.shape === 'diamond') {
-              ctx.rotate(Math.PI / 4);
-              ctx.fillRect(-s / 2, -s / 2, s, s);
-            } else if (p.shape === 'square') {
-              ctx.fillRect(-s / 2, -s / 2, s, s);
-            } else {
-              ctx.beginPath();
-              ctx.arc(0, 0, s * 0.45, 0, Math.PI * 2);
-              ctx.fill();
-            }
-          }
-          ctx.restore();
-        }
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      ro.disconnect();
-    };
-  }, [enabled, showTrail, surfaceRef]);
+  }, [enabled, surfaceRef]);
 
   if (!enabled) return null;
 
-  const getClickTransform = () => {
-    if (!clicking) {
-      return overTarget ? 'scale(1.1) rotate(-4deg)' : 'rotate(0deg) scale(1)';
-    }
-    switch (def.clickFx) {
-      case 'slash':
-        return 'rotate(-54deg) translate(-2px, 3px) scale(1.22)';
-      case 'mine':
-        return 'rotate(-48deg) translate(2px, 5px) scale(1.18)';
-      case 'cube':
-        return 'rotate(26deg) scale(1.16)';
-      case 'thrust':
-        return 'translate(-4px, -4px) scale(1.18)';
-      case 'paw':
-        return 'scale(0.88) translate(1px, 3px)';
-      case 'star':
-        return 'rotate(18deg) scale(1.22)';
-      case 'hiss':
-        return 'scale(1.24)';
-      default:
-        return 'rotate(-14deg) scale(1.14)';
-    }
-  };
-
   return (
-    <>
-      {showTrail && (
-        <canvas
-          ref={canvasRef}
-          className="pointer-events-none absolute inset-0 z-30 w-full h-full"
-          aria-hidden="true"
-        />
-      )}
+    <div
+      ref={cursorBoxRef}
+      className={`pointer-events-none absolute top-0 left-0 z-40 transition-opacity duration-100 ${
+        visible ? 'opacity-100' : 'opacity-0'
+      }`}
+      style={{ willChange: 'transform' }}
+      aria-hidden="true"
+    >
       <div
-        ref={cursorBoxRef}
-        className={`pointer-events-none absolute top-0 left-0 z-40 transition-opacity duration-100 ${
-          visible ? 'opacity-100' : 'opacity-0'
-        }`}
-        style={{ willChange: 'transform' }}
-        aria-hidden="true"
+        className="relative"
+        style={{
+          transformOrigin: '4px 4px',
+        }}
       >
-        {/* Game-like reactive cursor aura */}
-        {showTrail && (
-          <div
-            className="absolute -left-3 -top-3 w-11 h-11 rounded-full transition-transform duration-150"
-            style={{
-              background: `radial-gradient(circle, ${def.auraColor} 0%, transparent 72%)`,
-              transform: clicking ? 'scale(1.55)' : overTarget ? 'scale(1.28)' : 'scale(0.92)',
-            }}
-          />
-        )}
-        <div
-          className="relative transition-transform duration-100 drop-shadow-[0_4px_8px_rgba(0,0,0,0.28)]"
-          style={{
-            transformOrigin: '4px 4px',
-            transform: getClickTransform(),
-          }}
-        >
-          <CursorGlyph styleId={cursorStyle} size={34} animate />
-        </div>
+        <CursorGlyph styleId={cursorStyle} size={32} animate={false} />
       </div>
-    </>
+    </div>
   );
 }

@@ -367,22 +367,22 @@ export const LAUNCHER_STYLE_PRESETS: ThemePresetDef[] = [
   {
     id: 'kiber_bear',
     label: 'Мишка KIBERone',
-    patch: { wallpaper: 'light', accent: 'amber', cursorStyle: 'bear', showEffects: true },
+    patch: { wallpaper: 'light', accent: 'amber', cursorStyle: 'bear', showEffects: false, ambientEffect: 'none' },
   },
   {
     id: 'roblox_style',
     label: 'Стиль Roblox',
-    patch: { wallpaper: 'forest', accent: 'blue', cursorStyle: 'roblox', showEffects: true },
+    patch: { wallpaper: 'forest', accent: 'blue', cursorStyle: 'roblox', showEffects: false, ambientEffect: 'none' },
   },
   {
     id: 'mc_style',
     label: 'Стиль Minecraft',
-    patch: { wallpaper: 'aurora', accent: 'emerald', cursorStyle: 'minecraft_sword', showEffects: true },
+    patch: { wallpaper: 'aurora', accent: 'emerald', cursorStyle: 'minecraft_sword', showEffects: false, ambientEffect: 'none' },
   },
   {
     id: 'cute_kitty',
     label: 'Милый котик',
-    patch: { wallpaper: 'space', accent: 'rose', cursorStyle: 'kitty', showEffects: true },
+    patch: { wallpaper: 'space', accent: 'rose', cursorStyle: 'kitty', showEffects: false, ambientEffect: 'none' },
   },
 ];
 
@@ -435,11 +435,9 @@ export function resolveLauncherTheme(raw?: Partial<LauncherTheme>): LauncherThem
       ? (raw!.avatar as LauncherAvatarId)
       : DEFAULT_LAUNCHER_THEME.avatar,
     showGreeting: raw?.showGreeting ?? DEFAULT_LAUNCHER_THEME.showGreeting,
-    showEffects: raw?.showEffects ?? DEFAULT_LAUNCHER_THEME.showEffects,
+    showEffects: false,
     soundFx: raw?.soundFx ?? DEFAULT_LAUNCHER_THEME.soundFx,
-    ambientEffect: LAUNCHER_AMBIENT_EFFECTS.some((e) => e.id === raw?.ambientEffect)
-      ? (raw!.ambientEffect as LauncherAmbientEffect)
-      : DEFAULT_LAUNCHER_THEME.ambientEffect,
+    ambientEffect: 'none',
     windowStyle: LAUNCHER_WINDOW_STYLES.some((w) => w.id === raw?.windowStyle)
       ? (raw!.windowStyle as LauncherWindowStyle)
       : DEFAULT_LAUNCHER_THEME.windowStyle,

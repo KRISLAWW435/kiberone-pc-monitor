@@ -28,7 +28,6 @@ import {
 } from '../types';
 import { extractInstalledSoftwareList } from '../lib/diagnostics';
 import {
-  LAUNCHER_AMBIENT_EFFECTS,
   LAUNCHER_CURSORS,
   LAUNCHER_WALLPAPERS,
   LAUNCHER_WINDOW_STYLES,
@@ -49,7 +48,6 @@ import {
 import { HoverTooltip } from './HoverTooltip';
 import { LauncherFullscreenPreview } from './LauncherFullscreenPreview';
 import { AnimatedDesktopCursor, CursorGlyph } from './AnimatedCursorOverlay';
-import { DesktopAmbientOverlay } from './DesktopAmbientOverlay';
 import {
   OfficialDesktopIcon,
   WindowsFolderIcon,
@@ -1009,23 +1007,6 @@ export function LauncherView({
               </select>
             </div>
             <div className="flex items-center gap-1.5">
-              <span className="text-[#64748B] font-medium">Эффект:</span>
-              <select
-                aria-label="Эффект поверх рабочего стола"
-                value={theme.ambientEffect}
-                onChange={(e) =>
-                  updateTheme({ ...theme, ambientEffect: e.target.value as LauncherTheme['ambientEffect'] })
-                }
-                className="px-2 py-0.5 rounded-md bg-white border border-[#E2E8F0] text-[#111827]"
-              >
-                {LAUNCHER_AMBIENT_EFFECTS.map((ef) => (
-                  <option key={ef.id} value={ef.id}>
-                    {ef.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex items-center gap-1.5">
               <span className="text-[#64748B] font-medium">Окна:</span>
               <select
                 aria-label="Стиль окон и виджетов"
@@ -1054,16 +1035,10 @@ export function LauncherView({
           onClick={() => setPreviewOpen(true)}
           title="Нажмите, чтобы открыть предпросмотр на весь экран"
         >
-          <DesktopAmbientOverlay
-            surfaceRef={inlineSurfaceRef}
-            effect={theme.ambientEffect}
-            soundFx={theme.soundFx}
-            compact
-          />
           <AnimatedDesktopCursor
             surfaceRef={inlineSurfaceRef}
             cursorStyle={theme.cursorStyle}
-            showTrail={theme.showEffects}
+            showTrail={false}
           />
           <div
             className="relative z-10 h-full gap-x-2 gap-y-1.5"

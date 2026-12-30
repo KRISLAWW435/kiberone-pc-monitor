@@ -17,7 +17,6 @@ import {
 import type { LauncherConfig, LauncherTheme } from '../types';
 import {
   LAUNCHER_ACCENTS,
-  LAUNCHER_AMBIENT_EFFECTS,
   LAUNCHER_CARD_LAYOUTS,
   LAUNCHER_CURSORS,
   LAUNCHER_STYLE_PRESETS,
@@ -31,7 +30,6 @@ import {
   resolveLauncherTheme,
 } from '../lib/launcherThemes';
 import { AnimatedDesktopCursor, CursorGlyph } from './AnimatedCursorOverlay';
-import { DesktopAmbientOverlay } from './DesktopAmbientOverlay';
 import {
   StickerBoardZone,
   getWindowStylePanelClass,
@@ -100,20 +98,6 @@ export function LauncherFullscreenPreview({
     hoverZone: 'board' | null;
   } | null>(null);
   const suppressClickRef = useRef(false);
-
-  const particles = useMemo(
-    () =>
-      Array.from({ length: 18 }, (_, idx) => ({
-        id: idx,
-        left: `${(idx * 23 + 9) % 94}%`,
-        top: `${(idx * 37 + 12) % 86}%`,
-        size: 3 + (idx % 3) * 2,
-        opacity: 0.14 + (idx % 3) * 0.08,
-        delay: `${(idx * 0.4) % 4}s`,
-        duration: `${4.5 + (idx % 4) * 1.3}s`,
-      })),
-    [],
-  );
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -221,7 +205,7 @@ export function LauncherFullscreenPreview({
 
   const updateTheme = (patch: Partial<LauncherTheme>) => {
     if (theme.soundFx) playSoftLauncherClick();
-    onChangeTheme({ ...theme, ...patch });
+    onChangeTheme({ ...theme, ...patch, showEffects: false, ambientEffect: 'none' });
   };
 
   const playClick = () => {
@@ -367,38 +351,11 @@ export function LauncherFullscreenPreview({
         <AnimatedDesktopCursor
           surfaceRef={desktopSurfaceRef}
           cursorStyle={theme.cursorStyle}
-          showTrail={theme.showEffects}
+          showTrail={false}
           paused={hoveringUi || Boolean(pinModal || exitModalOpen || ctxMenu)}
         />
-        <DesktopAmbientOverlay
-          surfaceRef={desktopSurfaceRef}
-          effect={theme.ambientEffect}
-          soundFx={theme.soundFx}
-        />
 
-        {/* Optional subtle ambient dust/stars when ambientEffect is none */}
-        {theme.showEffects && theme.ambientEffect === 'none' && (
-          <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-            {particles.map((p) => (
-              <span
-                key={p.id}
-                className="absolute rounded-full animate-pulse"
-                style={{
-                  left: p.left,
-                  top: p.top,
-                  width: `${p.size}px`,
-                  height: `${p.size}px`,
-                  backgroundColor: wp.dark ? '#FFFFFF' : wp.particleColor,
-                  opacity: p.opacity,
-                  animationDelay: p.delay,
-                  animationDuration: p.duration,
-                }}
-              />
-            ))}
-          </div>
-        )}
-
-        {/* Clean desktop — zero top bar */}
+        {/* Clean desktop — zero top bar, zero effects */}
 
         {/* Windows Desktop Shortcut Columns (top-to-bottom from left edge) */}
         <div
@@ -797,11 +754,10 @@ export function LauncherFullscreenPreview({
               </div>
             </div>
 
-            {/* Animated Cursors */}
+            {/* Cursors */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-white/90">Анимированный курсор</span>
-                <span className="text-[10px] text-white/55">со следом</span>
+                <span className="font-semibold text-white/90">Курсор</span>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {LAUNCHER_CURSORS.map((c) => {
@@ -844,31 +800,6 @@ export function LauncherFullscreenPreview({
                     }}
                   />
                 ))}
-              </div>
-            </div>
-
-            {/* Ambient Overlays (Bubbles / Snow / etc.) */}
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-white/90">Эффект поверх экрана</div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {LAUNCHER_AMBIENT_EFFECTS.map((ef) => {
-                  const active = theme.ambientEffect === ef.id;
-                  return (
-                    <button
-                      key={ef.id}
-                      type="button"
-                      onClick={() => updateTheme({ ambientEffect: ef.id })}
-                      title={ef.hint}
-                      className="px-2 py-1.5 rounded-lg text-[11px] font-medium border truncate"
-                      style={{
-                        backgroundColor: active ? accent.primary : 'rgba(255,255,255,0.06)',
-                        borderColor: active ? accent.primary : 'rgba(255,255,255,0.12)',
-                      }}
-                    >
-                      {ef.label}
-                    </button>
-                  );
-                })}
               </div>
             </div>
 
@@ -920,15 +851,6 @@ export function LauncherFullscreenPreview({
             {/* Extras */}
             <div className="space-y-2 pt-2 border-t border-white/10 text-xs">
               <label className="flex items-center justify-between gap-2 cursor-pointer">
-                <span>След, ореол и штампы курсора</span>
-                <input
-                  type="checkbox"
-                  checked={theme.showEffects}
-                  onChange={(e) => updateTheme({ showEffects: e.target.checked })}
-                  className="accent-[#2563EB]"
-                />
-              </label>
-              <label className="flex items-center justify-between gap-2 cursor-pointer">
                 <span>Доска мелом, стикеры и перетаскивание</span>
                 <input
                   type="checkbox"
@@ -938,7 +860,7 @@ export function LauncherFullscreenPreview({
                 />
               </label>
               <label className="flex items-center justify-between gap-2 cursor-pointer">
-                <span>Мягкий звук клика и пузырей</span>
+                <span>Мягкий звук клика</span>
                 <input
                   type="checkbox"
                   checked={theme.soundFx}
