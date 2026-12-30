@@ -1,30 +1,76 @@
-import { useState } from 'react';
-import { Cloud, CloudOff, LogIn, LogOut, RefreshCw, ShieldCheck, Upload, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, LogOut, RefreshCw, ShieldCheck, Upload, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { LocalDataSummary } from '../lib/firestoreSync';
 
-interface CloudAuthSidebarProps {
+function GoogleMark({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+      />
+    </svg>
+  );
+}
+
+interface AccountHeaderMenuProps {
   authReady: boolean;
   user: User | null;
   cloudStatus: 'offline' | 'connecting' | 'synced' | 'error';
-  cloudError: string;
   localSummary: LocalDataSummary;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onOpenMigrate: () => void;
 }
 
-export function CloudAuthSidebar({
+export function AccountHeaderMenu({
   authReady,
   user,
   cloudStatus,
-  cloudError,
   localSummary,
   onSignIn,
   onSignOut,
   onOpenMigrate,
-}: CloudAuthSidebarProps) {
+}: AccountHeaderMenuProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.photoURL]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   const handleSignIn = async () => {
     setBusy(true);
@@ -37,6 +83,7 @@ export function CloudAuthSidebar({
 
   const handleSignOut = async () => {
     setBusy(true);
+    setMenuOpen(false);
     try {
       await onSignOut();
     } finally {
@@ -44,80 +91,106 @@ export function CloudAuthSidebar({
     }
   };
 
-  return (
-    <div className="space-y-2 pb-2.5 border-b border-[#F1F5F9]">
-      <div className="flex items-center gap-2 min-w-0">
-        <span
-          className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
-            user
-              ? cloudStatus === 'error'
-                ? 'bg-red-50 text-red-600'
-                : 'bg-blue-50 text-[#2563EB]'
-              : 'bg-[#F3F4F6] text-[#64748B]'
-          }`}
-        >
-          {user ? (
-            cloudStatus === 'connecting' ? (
-              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-            ) : cloudStatus === 'error' ? (
-              <CloudOff className="w-3.5 h-3.5" />
-            ) : (
-              <Cloud className="w-3.5 h-3.5" />
-            )
-          ) : (
-            <CloudOff className="w-3.5 h-3.5" />
-          )}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-xs font-medium text-[#111827] truncate">
-            {!authReady ? 'Проверка входа...' : user ? user.displayName || user.email || 'Google' : 'Облако Firestore'}
-          </div>
-          <div className="text-[11px] text-[#64748B] truncate">
-            {!authReady
-              ? 'Ожидание Auth'
-              : user
-                ? cloudStatus === 'error'
-                  ? cloudError || 'Ошибка синхронизации'
-                  : cloudStatus === 'connecting'
-                    ? 'Подключение...'
-                    : user.email || 'Синхронизация активна'
-                : 'Локальный режим'}
-          </div>
-        </div>
-      </div>
+  if (!user) {
+    return (
+      <button
+        type="button"
+        onClick={handleSignIn}
+        disabled={!authReady || busy}
+        className="inline-flex items-center gap-2 px-3 py-2 text-xs sm:text-sm font-medium rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F8FAFC] text-[#111827] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+      >
+        <GoogleMark className="w-4 h-4 shrink-0" />
+        <span>{busy ? 'Вход…' : 'Войти'}</span>
+      </button>
+    );
+  }
 
-      {user ? (
-        <div className="space-y-1.5">
+  const displayName = user.displayName?.trim() || user.email?.split('@')[0] || 'Аккаунт';
+  const initial = displayName.charAt(0).toUpperCase();
+  const statusDotClass =
+    cloudStatus === 'error'
+      ? 'bg-[#DC2626]'
+      : cloudStatus === 'connecting'
+        ? 'bg-[#D97706]'
+        : 'bg-[#16A34A]';
+  const statusLabel =
+    cloudStatus === 'error'
+      ? 'Нет связи'
+      : cloudStatus === 'connecting'
+        ? 'Подключение…'
+        : 'Синхронизировано';
+
+  return (
+    <div ref={containerRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setMenuOpen((prev) => !prev)}
+        className="inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F8FAFC] text-[#111827] transition-colors whitespace-nowrap"
+        aria-expanded={menuOpen}
+        aria-haspopup="menu"
+        title={user.email || displayName}
+      >
+        <span className="relative w-7 h-7 rounded-full bg-blue-50 text-[#2563EB] flex items-center justify-center text-xs font-semibold shrink-0 overflow-hidden">
+          {user.photoURL && !avatarFailed ? (
+            <img
+              src={user.photoURL}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarFailed(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            initial
+          )}
+          <span
+            className={`absolute bottom-0 right-0 w-2 h-2 rounded-full ring-2 ring-white ${statusDotClass}`}
+            aria-hidden="true"
+          />
+        </span>
+        <span className="hidden sm:inline text-xs font-medium max-w-[130px] truncate">{displayName}</span>
+        <ChevronDown className={`w-3.5 h-3.5 text-[#64748B] transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
+      </button>
+
+      {menuOpen && (
+        <div
+          role="menu"
+          className="absolute right-0 mt-2 w-64 bg-white border border-[#E5E7EB] rounded-2xl shadow-lg p-2 z-50 space-y-1"
+        >
+          <div className="px-3 py-2 border-b border-[#F1F5F9]">
+            <div className="text-xs font-semibold text-[#111827] truncate">{displayName}</div>
+            {user.email && <div className="text-[11px] text-[#64748B] truncate mt-0.5">{user.email}</div>}
+            <div className="inline-flex items-center gap-1.5 text-[11px] text-[#475569] mt-1.5">
+              <span className={`w-1.5 h-1.5 rounded-full ${statusDotClass}`} />
+              {statusLabel}
+            </div>
+          </div>
+
           {localSummary.total > 0 && (
             <button
               type="button"
-              onClick={onOpenMigrate}
-              className="w-full px-2.5 py-1.5 text-xs font-medium rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] flex items-center justify-center gap-1.5 transition-colors"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenMigrate();
+              }}
+              className="w-full px-3 py-2 text-xs font-medium rounded-xl text-[#1D4ED8] hover:bg-blue-50 flex items-center gap-2 transition-colors"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Перенести в облако ({localSummary.total})</span>
+              <span className="truncate">Перенести данные ({localSummary.total})</span>
             </button>
           )}
+
           <button
             type="button"
+            role="menuitem"
             onClick={handleSignOut}
             disabled={busy}
-            className="w-full px-2.5 py-1.5 text-xs font-medium rounded-lg text-[#475569] bg-[#F3F4F6] hover:bg-[#E5E7EB] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+            className="w-full px-3 py-2 text-xs font-medium rounded-xl text-[#475569] hover:bg-[#F3F4F6] hover:text-[#111827] flex items-center gap-2 transition-colors disabled:opacity-60"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" />
-            Выйти
+            Выйти из аккаунта
           </button>
         </div>
-      ) : (
-        <button
-          type="button"
-          onClick={handleSignIn}
-          disabled={!authReady || busy}
-          className="w-full px-2.5 py-1.5 text-xs font-medium rounded-lg bg-[#111827] hover:bg-[#1E293B] text-white flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
-        >
-          <LogIn className="w-3.5 h-3.5 shrink-0" />
-          {busy ? 'Вход...' : 'Войти через Google'}
-        </button>
       )}
     </div>
   );
@@ -149,7 +222,7 @@ export function CloudMigrationModal({
               <ShieldCheck className="w-5 h-5" />
             </span>
             <div>
-              <h2 className="text-base font-semibold text-[#111827]">Перенос данных в Firestore</h2>
+              <h2 className="text-base font-semibold text-[#111827]">Перенос данных в аккаунт</h2>
               <p className="text-xs text-[#64748B] truncate max-w-[260px]">{userEmail}</p>
             </div>
           </div>
@@ -165,7 +238,7 @@ export function CloudMigrationModal({
         </div>
 
         <p className="text-xs text-[#475569] leading-relaxed">
-          В браузере (localStorage) найдены данные. Перед записью проверяются уже существующие документы в облаке, чтобы ничего не перезаписать случайно. Фотографии ноутбуков и локальный шаблон лаунчера остаются в браузере и папке <span className="font-mono">KIBERone_Sync</span>.
+          В этом браузере найдены сохранённые записи. Перед переносом проверяется, что уже есть в аккаунте, чтобы ничего не перезаписать случайно. Фотографии ноутбуков и оформление лаунчера остаются в браузере и папке <span className="font-mono">KIBERone_Sync</span>.
         </p>
 
         <div className="grid grid-cols-2 gap-2 text-xs bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl p-3">
@@ -207,7 +280,7 @@ export function CloudMigrationModal({
             <span>
               <strong className="text-[#111827] block">Добавить только отсутствующие (рекомендуется)</strong>
               <span className="text-[#64748B]">
-                Существующие записи в Firestore не будут изменены.
+                Записи, которые уже сохранены в аккаунте, не изменятся.
               </span>
             </span>
           </label>
@@ -220,9 +293,9 @@ export function CloudMigrationModal({
               className="mt-0.5 accent-[#2563EB]"
             />
             <span>
-              <strong className="text-[#111827] block">Обновить совпадающие по ID</strong>
+              <strong className="text-[#111827] block">Обновить совпадающие записи</strong>
               <span className="text-[#64748B]">
-                Локальные значения обновят записи с тем же ID в облаке.
+                Локальные значения заменят совпадающие записи в аккаунте.
               </span>
             </span>
           </label>
@@ -244,7 +317,7 @@ export function CloudMigrationModal({
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-xl transition-colors disabled:opacity-60"
           >
             {migrating ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-            {migrating ? 'Перенос...' : 'Перенести в Firestore'}
+            {migrating ? 'Перенос…' : 'Перенести'}
           </button>
         </div>
       </div>

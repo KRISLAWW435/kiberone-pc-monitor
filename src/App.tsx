@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   BatteryCharging,
   CheckCircle2,
-  Cloud,
   ExternalLink,
   FolderOpen,
   HardDrive,
@@ -17,8 +16,6 @@ import {
   LayoutGrid,
   List,
   Lock,
-  LogIn,
-  LogOut,
   MapPin,
   Monitor,
   MonitorCheck,
@@ -27,6 +24,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Upload,
   UploadCloud,
   XCircle,
 } from 'lucide-react';
@@ -108,7 +106,7 @@ import {
   upsertLocationDoc,
   upsertSettingsDoc,
 } from './lib/firestoreSync';
-import { CloudAuthSidebar, CloudMigrationModal } from './components/CloudSyncControls';
+import { AccountHeaderMenu, CloudMigrationModal } from './components/CloudSyncControls';
 import { AddLaptopModal } from './components/AddLaptopModal';
 
 type NavSection = 'laptops' | 'monitoring' | 'launcher' | 'locations' | 'agent' | 'activity' | 'trash';
@@ -422,7 +420,6 @@ function DashboardApp() {
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [cloudStatus, setCloudStatus] = useState<'offline' | 'connecting' | 'synced' | 'error'>('offline');
-  const [cloudError, setCloudError] = useState('');
   const [migrateModalOpen, setMigrateModalOpen] = useState(false);
   const [migratingCloud, setMigratingCloud] = useState(false);
   const cloudHydratedRef = useRef({
@@ -453,8 +450,7 @@ function DashboardApp() {
         }
       }
       setCloudStatus('error');
-      setCloudError(msg.slice(0, 120));
-      notify(msg.includes('Missing or insufficient permissions') ? 'Нет прав на запись в Firestore.' : fallback, 'error');
+      notify(msg.includes('Missing or insufficient permissions') ? 'Нет прав на сохранение данных.' : fallback, 'error');
     },
     [notify],
   );
@@ -466,7 +462,6 @@ function DashboardApp() {
       setAuthReady(true);
       if (!user) {
         setCloudStatus('offline');
-        setCloudError('');
         cloudHydratedRef.current = {
           locations: false,
           laptops: false,
@@ -579,7 +574,6 @@ function DashboardApp() {
   useEffect(() => {
     if (!authReady || !activeUid) return;
     setCloudStatus('connecting');
-    setCloudError('');
 
     const unsubscribe = subscribeToSchoolCollections(activeUid, activeEmail, {
       onLocations: (cloudLocs) => {
@@ -637,16 +631,8 @@ function DashboardApp() {
           }));
         }
       },
-      onError: (err) => {
-        let msg = 'Ошибка подключения к Firestore';
-        try {
-          const parsed = JSON.parse(err.message);
-          if (parsed?.error) msg = String(parsed.error);
-        } catch {
-          if (err.message) msg = err.message;
-        }
+      onError: () => {
         setCloudStatus('error');
-        setCloudError(msg.slice(0, 120));
       },
     });
 
@@ -2027,8 +2013,8 @@ function DashboardApp() {
   return (
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex w-60 bg-white border-r border-[#E5E7EB] flex-col shrink-0 no-print">
-        <div className="h-16 px-5 border-b border-[#E5E7EB] flex items-center gap-2.5">
+      <aside className="hidden lg:flex lg:sticky lg:top-0 lg:h-screen w-60 bg-white border-r border-[#E5E7EB] flex-col shrink-0 no-print">
+        <div className="h-16 px-5 border-b border-[#E5E7EB] flex items-center gap-2.5 shrink-0">
           <span className="w-8 h-8 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shrink-0">
             <MonitorCheck className="w-4 h-4" />
           </span>
@@ -2037,7 +2023,7 @@ function DashboardApp() {
           </span>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -2073,17 +2059,17 @@ function DashboardApp() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-[#E5E7EB] space-y-2.5">
-          <CloudAuthSidebar
-            authReady={authReady}
-            user={authUser}
-            cloudStatus={cloudStatus}
-            cloudError={cloudError}
-            localSummary={localMigrationSummary}
-            onSignIn={handleGoogleSignIn}
-            onSignOut={handleGoogleSignOut}
-            onOpenMigrate={() => setMigrateModalOpen(true)}
-          />
+        <div className="p-4 border-t border-[#E5E7EB] space-y-2.5 shrink-0">
+          {authUser && localMigrationSummary.total > 0 && (
+            <button
+              type="button"
+              onClick={() => setMigrateModalOpen(true)}
+              className="w-full px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Перенести данные ({localMigrationSummary.total})</span>
+            </button>
+          )}
           <div className="min-w-0">
             <div className="text-xs font-medium text-[#111827] truncate">
               {connectedFolderName ? `Папка: ${connectedFolderName}` : 'Локальная база'}
@@ -2148,25 +2134,15 @@ function DashboardApp() {
             </h1>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={authUser ? handleGoogleSignOut : handleGoogleSignIn}
-              disabled={!authReady}
-              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-xl border border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F8FAFC] transition-colors disabled:opacity-60"
-              title={authUser ? `Выйти (${authUser.email || 'Google'})` : 'Войти через Google'}
-            >
-              {authUser ? (
-                <>
-                  <Cloud className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <LogOut className="w-3.5 h-3.5 text-[#64748B]" />
-                </>
-              ) : (
-                <>
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Войти</span>
-                </>
-              )}
-            </button>
+            <AccountHeaderMenu
+              authReady={authReady}
+              user={authUser}
+              cloudStatus={cloudStatus}
+              localSummary={localMigrationSummary}
+              onSignIn={handleGoogleSignIn}
+              onSignOut={handleGoogleSignOut}
+              onOpenMigrate={() => setMigrateModalOpen(true)}
+            />
             {section !== 'agent' && (
               <HoverTooltip
                 title="Создать карточку вручную"
