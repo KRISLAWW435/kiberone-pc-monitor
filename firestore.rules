@@ -21,7 +21,7 @@ service cloud.firestore {
     }
     function isAdmin() {
       return isSignedIn() && (
-        request.auth.token.email == 'k.lavrenuk1999@gmail.com' ||
+        request.auth.token.email == 'kiber.syz@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -56,14 +56,15 @@ service cloud.firestore {
       return d.keys().hasAll(['ownerId', 'code', 'locationKey', 'usageStatus', 'chassisType', 'powerTier', 'healthStatus', 'autoHealthStatus', 'createdAt', 'updatedAt'])
         && d.keys().hasOnly([
           'ownerId', 'code', 'locationKey', 'usageStatus', 'hostname', 'rustdeskId',
-          'chassisType', 'identifyingMarks', 'model', 'os', 'cpu', 'gpu',
+          'googleRemoteUrl', 'chassisType', 'identifyingMarks', 'model', 'os', 'cpu', 'gpu',
           'ramGb', 'diskTotalGb', 'ssdFreeGb', 'batteryWearPct', 'batteryCycles',
+          'batteryChargePct', 'batteryRuntimeMin', 'batteryDead',
           'powerOnline', 'powerTier', 'healthStatus', 'autoHealthStatus',
           'manualOverrideReason', 'summaryShort', 'summaryMaster', 'upgradeAdvice',
           'defenderStatus', 'unsecuredAccount', 'smartWarning', 'criticalErrorsCount',
           'flags', 'actionsForCoord', 'actionsForMaster', 'installedGames', 'startupItems',
           'compatibility', 'manualCheck', 'rawReportSnippet',
-          'agentConnected', 'lastSeenAtIso', 'lastReportAtIso',
+          'agentConnected', 'lastSeenAtIso', 'lastReportAtIso', 'deletedAtIso',
           'createdAt', 'updatedAt'
         ])
         && isValidId(d.ownerId)
@@ -76,6 +77,7 @@ service cloud.firestore {
         && (d.autoHealthStatus == 'green' || d.autoHealthStatus == 'yellow' || d.autoHealthStatus == 'red')
         && (!('hostname' in d) || isShortString(d.hostname, 80))
         && (!('rustdeskId' in d) || isShortString(d.rustdeskId, 40))
+        && (!('googleRemoteUrl' in d) || isShortString(d.googleRemoteUrl, 400))
         && (!('identifyingMarks' in d) || isShortString(d.identifyingMarks, 300))
         && (!('model' in d) || isShortString(d.model, 160))
         && (!('os' in d) || isShortString(d.os, 160))
@@ -86,6 +88,9 @@ service cloud.firestore {
         && (!('ssdFreeGb' in d) || (d.ssdFreeGb is number && d.ssdFreeGb >= 0 && d.ssdFreeGb <= 16000))
         && (!('batteryWearPct' in d) || (d.batteryWearPct is number && d.batteryWearPct >= 0 && d.batteryWearPct <= 100))
         && (!('batteryCycles' in d) || (d.batteryCycles is int && d.batteryCycles >= 0 && d.batteryCycles <= 20000))
+        && (!('batteryChargePct' in d) || (d.batteryChargePct is number && d.batteryChargePct >= 0 && d.batteryChargePct <= 100))
+        && (!('batteryRuntimeMin' in d) || (d.batteryRuntimeMin is number && d.batteryRuntimeMin >= 0 && d.batteryRuntimeMin <= 2000))
+        && (!('batteryDead' in d) || d.batteryDead is bool)
         && (!('powerOnline' in d) || d.powerOnline is bool)
         && (!('manualOverrideReason' in d) || isShortString(d.manualOverrideReason, 300))
         && (!('summaryShort' in d) || isShortString(d.summaryShort, 600))
@@ -106,6 +111,7 @@ service cloud.firestore {
         && (!('agentConnected' in d) || d.agentConnected is bool)
         && (!('lastSeenAtIso' in d) || isShortString(d.lastSeenAtIso, 40))
         && (!('lastReportAtIso' in d) || isShortString(d.lastReportAtIso, 40))
+        && (!('deletedAtIso' in d) || isShortString(d.deletedAtIso, 40))
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -127,7 +133,8 @@ service cloud.firestore {
     function isValidCommandType(t) {
       return t in [
         'clean_temp', 'reset_network', 'defender_quick_scan', 'check_system_files',
-        'trim_startup', 'identify_screen', 'reboot_graceful', 'collect_report_now'
+        'trim_startup', 'identify_screen', 'reboot_graceful', 'collect_report_now',
+        'unlock_browsers'
       ];
     }
 
@@ -148,15 +155,23 @@ service cloud.firestore {
 
     function isValidActivityLog(d) {
       return d.keys().hasAll(['ownerId', 'laptopId', 'laptopCode', 'locationKey', 'date', 'appName', 'category', 'minutes', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['ownerId', 'laptopId', 'laptopCode', 'locationKey', 'date', 'appName', 'category', 'minutes', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'ownerId', 'laptopId', 'laptopCode', 'locationKey', 'hostname', 'date',
+          'appName', 'windowTitle', 'category', 'minutes', 'startedAtIso', 'lastSeenAtIso',
+          'createdAt', 'updatedAt'
+        ])
         && isValidId(d.ownerId)
         && isValidId(d.laptopId)
         && isShortString(d.laptopCode, 24)
         && (d.locationKey == 'pobeda' || d.locationKey == 'mongora')
-        && d.date is string && d.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && (!('hostname' in d) || isShortString(d.hostname, 80))
+        && d.date is string && d.date.size() == 10 && d.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && d.appName is string && d.appName.size() >= 1 && d.appName.size() <= 100
+        && (!('windowTitle' in d) || isShortString(d.windowTitle, 160))
         && (d.category == 'study' || d.category == 'browser' || d.category == 'game' || d.category == 'system')
         && d.minutes is int && d.minutes >= 0 && d.minutes <= 1440
+        && (!('startedAtIso' in d) || isShortString(d.startedAtIso, 40))
+        && (!('lastSeenAtIso' in d) || isShortString(d.lastSeenAtIso, 40))
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -224,14 +239,15 @@ service cloud.firestore {
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'code', 'locationKey', 'usageStatus', 'hostname', 'rustdeskId',
-            'chassisType', 'identifyingMarks', 'model', 'os', 'cpu', 'gpu',
+            'googleRemoteUrl', 'chassisType', 'identifyingMarks', 'model', 'os', 'cpu', 'gpu',
             'ramGb', 'diskTotalGb', 'ssdFreeGb', 'batteryWearPct', 'batteryCycles',
+            'batteryChargePct', 'batteryRuntimeMin', 'batteryDead',
             'powerOnline', 'powerTier', 'healthStatus', 'autoHealthStatus',
             'manualOverrideReason', 'summaryShort', 'summaryMaster', 'upgradeAdvice',
             'defenderStatus', 'unsecuredAccount', 'smartWarning', 'criticalErrorsCount',
             'flags', 'actionsForCoord', 'actionsForMaster', 'installedGames', 'startupItems',
             'compatibility', 'manualCheck', 'rawReportSnippet',
-            'agentConnected', 'lastSeenAtIso', 'lastReportAtIso', 'updatedAt'
+            'agentConnected', 'lastSeenAtIso', 'lastReportAtIso', 'deletedAtIso', 'updatedAt'
           ])
         );
       allow delete: if isSignedIn() && isValidId(laptopId) && isOwnerOrAdmin(existing().ownerId);
@@ -309,7 +325,10 @@ service cloud.firestore {
         && incoming().laptopId == existing().laptopId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['minutes', 'category', 'locationKey', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'laptopCode', 'locationKey', 'hostname', 'windowTitle', 'category',
+          'minutes', 'startedAtIso', 'lastSeenAtIso', 'updatedAt'
+        ]);
       allow delete: if isSignedIn() && isValidId(logId) && isOwnerOrAdmin(existing().ownerId);
     }
 

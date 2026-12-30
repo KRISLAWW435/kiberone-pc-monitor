@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   BatteryCharging,
   CheckCircle2,
+  Cloud,
   ExternalLink,
   FolderOpen,
   HardDrive,
@@ -16,6 +17,8 @@ import {
   LayoutGrid,
   List,
   Lock,
+  LogIn,
+  LogOut,
   MapPin,
   Monitor,
   MonitorCheck,
@@ -89,6 +92,23 @@ import { MonitoringView } from './components/MonitoringView';
 import { UploadAgentView } from './components/UploadAgentView';
 import { ActivityView } from './components/ActivityView';
 import { TrashView } from './components/TrashView';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  countLocalMigratableData,
+  createCommandDoc,
+  createReportDoc,
+  deleteLaptopDoc,
+  fetchLaptopReports,
+  migrateLocalStateToFirestore,
+  subscribeToSchoolCollections,
+  updateCommandStatusDoc,
+  upsertActivityLogDoc,
+  upsertLaptopDoc,
+  upsertLocationDoc,
+  upsertSettingsDoc,
+} from './lib/firestoreSync';
+import { CloudAuthSidebar, CloudMigrationModal } from './components/CloudSyncControls';
 import { AddLaptopModal } from './components/AddLaptopModal';
 
 type NavSection = 'laptops' | 'monitoring' | 'launcher' | 'locations' | 'agent' | 'activity' | 'trash';
@@ -398,6 +418,21 @@ function DashboardApp() {
 
   const [toast, setToast] = useState<ToastState | null>(null);
 
+  // Firebase Auth & Firestore cloud sync state (localStorage & KIBERone_Sync remain active as fallback/bridge)
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<'offline' | 'connecting' | 'synced' | 'error'>('offline');
+  const [cloudError, setCloudError] = useState('');
+  const [migrateModalOpen, setMigrateModalOpen] = useState(false);
+  const [migratingCloud, setMigratingCloud] = useState(false);
+  const cloudHydratedRef = useRef({
+    locations: false,
+    laptops: false,
+    commands: false,
+    activityLogs: false,
+    settings: false,
+  });
+
   const notify = useCallback((message: string, tone: 'info' | 'success' | 'error' = 'info') => {
     const id = Date.now();
     setToast({ id, message, tone });
@@ -405,6 +440,68 @@ function DashboardApp() {
       setToast((curr) => (curr?.id === id ? null : curr));
     }, 3800);
   }, []);
+
+  const reportCloudError = useCallback(
+    (err: unknown, fallback = 'Не удалось сохранить изменения в облако Firestore.') => {
+      let msg = fallback;
+      if (err instanceof Error) {
+        try {
+          const parsed = JSON.parse(err.message);
+          if (parsed?.error) msg = String(parsed.error);
+        } catch {
+          if (err.message) msg = err.message;
+        }
+      }
+      setCloudStatus('error');
+      setCloudError(msg.slice(0, 120));
+      notify(msg.includes('Missing or insufficient permissions') ? 'Нет прав на запись в Firestore.' : fallback, 'error');
+    },
+    [notify],
+  );
+
+  // Track Firebase Auth readiness before any Firestore request
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setCloudStatus('offline');
+        setCloudError('');
+        cloudHydratedRef.current = {
+          locations: false,
+          laptops: false,
+          commands: false,
+          activityLogs: false,
+          settings: false,
+        };
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      notify('Вход через Google выполнен', 'success');
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      if (code === 'auth/unauthorized-domain') {
+        notify('Этот домен не добавлен в Authorized domains в Firebase Console.', 'error');
+        return;
+      }
+      notify('Не удалось войти через Google. Проверьте всплывающие окна браузера.', 'error');
+    }
+  }, [notify]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    try {
+      await signOut(auth);
+      notify('Вы вышли из Google-аккаунта. Работает локальный режим.', 'info');
+    } catch {
+      notify('Не удалось выйти из аккаунта.', 'error');
+    }
+  }, [notify]);
 
   // Sync browser hash for direct tab / Back button support
   useEffect(() => {
@@ -475,6 +572,142 @@ function DashboardApp() {
     }, 600);
     return () => clearTimeout(timer);
   }, [currentPersistedState, folderPermissionNeeded]);
+
+  // Real-time Firestore listeners (strictly gated on authReady + verified user; bounded with limit())
+  const activeUid = authUser?.emailVerified ? authUser.uid : '';
+  const activeEmail = authUser?.email || '';
+  useEffect(() => {
+    if (!authReady || !activeUid) return;
+    setCloudStatus('connecting');
+    setCloudError('');
+
+    const unsubscribe = subscribeToSchoolCollections(activeUid, activeEmail, {
+      onLocations: (cloudLocs) => {
+        if (cloudLocs.length > 0 || cloudHydratedRef.current.locations) {
+          cloudHydratedRef.current.locations = true;
+          if (cloudLocs.length === 2) {
+            setLocations(cloudLocs);
+          } else if (cloudLocs.length > 0) {
+            setLocations((prev) => {
+              const map = new Map(prev.map((l) => [l.locationKey, l]));
+              for (const c of cloudLocs) map.set(c.locationKey, c);
+              return Array.from(map.values()).sort((a, b) => a.sortOrder - b.sortOrder);
+            });
+          }
+        }
+        setCloudStatus('synced');
+      },
+      onLaptops: (cloudLaps) => {
+        if (cloudLaps.length > 0 || cloudHydratedRef.current.laptops) {
+          cloudHydratedRef.current.laptops = true;
+          setLaptops((prev) => {
+            const localById = new Map(prev.map((l) => [l.id, l]));
+            return cloudLaps
+              .map((cl) => {
+                const local = localById.get(cl.id);
+                return {
+                  ...cl,
+                  customPhotos: local?.customPhotos,
+                  launcherConfig: local?.launcherConfig,
+                };
+              })
+              .sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true }));
+          });
+        }
+        setCloudStatus('synced');
+      },
+      onCommands: (cloudCmds) => {
+        if (cloudCmds.length > 0 || cloudHydratedRef.current.commands) {
+          cloudHydratedRef.current.commands = true;
+          setCommands(cloudCmds);
+        }
+      },
+      onActivityLogs: (cloudLogs) => {
+        if (cloudLogs.length > 0 || cloudHydratedRef.current.activityLogs) {
+          cloudHydratedRef.current.activityLogs = true;
+          setActivityLogs(cloudLogs);
+        }
+      },
+      onSettings: (cloudSettings) => {
+        if (cloudSettings) {
+          cloudHydratedRef.current.settings = true;
+          setSettings((prev) => ({
+            ...cloudSettings,
+            launcher: prev.launcher,
+          }));
+        }
+      },
+      onError: (err) => {
+        let msg = 'Ошибка подключения к Firestore';
+        try {
+          const parsed = JSON.parse(err.message);
+          if (parsed?.error) msg = String(parsed.error);
+        } catch {
+          if (err.message) msg = err.message;
+        }
+        setCloudStatus('error');
+        setCloudError(msg.slice(0, 120));
+      },
+    });
+
+    return unsubscribe;
+  }, [authReady, activeUid, activeEmail]);
+
+  // One-time read of historical diagnostic reports when a laptop detail card is opened
+  useEffect(() => {
+    if (!authReady || !activeUid || !selectedLaptopId) return;
+    let cancelled = false;
+    fetchLaptopReports(selectedLaptopId, activeUid, activeEmail)
+      .then((cloudReps) => {
+        if (cancelled || cloudReps.length === 0) return;
+        setSnapshots((prev) => {
+          const existing = prev[selectedLaptopId] || [];
+          const byId = new Map<string, DiagnosticSnapshot>();
+          for (const r of existing) byId.set(r.id, r);
+          for (const r of cloudReps) byId.set(r.id, r);
+          const merged = Array.from(byId.values())
+            .sort((a, b) => b.capturedAtIso.localeCompare(a.capturedAtIso))
+            .slice(0, 20);
+          return { ...prev, [selectedLaptopId]: merged };
+        });
+      })
+      .catch(() => {
+        // Error already logged via handleFirestoreError
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, activeUid, activeEmail, selectedLaptopId]);
+
+  const localMigrationSummary = useMemo(
+    () => countLocalMigratableData(currentPersistedState),
+    [currentPersistedState],
+  );
+
+  const handleMigrateToCloud = useCallback(
+    async (overwriteExisting: boolean) => {
+      if (!authUser?.uid || !authUser.emailVerified) return;
+      setMigratingCloud(true);
+      try {
+        const res = await migrateLocalStateToFirestore(
+          currentStateRef.current,
+          authUser.uid,
+          overwriteExisting,
+        );
+        setMigrateModalOpen(false);
+        const parts = [`добавлено: ${res.created}`];
+        if (res.updated > 0) parts.push(`обновлено: ${res.updated}`);
+        if (res.skipped > 0) parts.push(`пропущено (уже в облаке): ${res.skipped}`);
+        if (res.orphansSkipped > 0) parts.push(`без привязки к ноутбуку: ${res.orphansSkipped}`);
+        notify(`Перенос завершён (${parts.join(', ')})`, 'success');
+      } catch (err) {
+        reportCloudError(err, 'Не удалось перенести локальные данные в Firestore.');
+      } finally {
+        setMigratingCloud(false);
+      }
+    },
+    [authUser, notify, reportCloudError],
+  );
 
   const touchUpdatedAt = useCallback(() => {
     setUpdatedAtIso(new Date().toISOString());
@@ -694,6 +927,11 @@ function DashboardApp() {
             workingCommands = nextCmds;
             setCommands(nextCmds);
             touchUpdatedAt();
+            if (auth.currentUser?.emailVerified) {
+              for (const r of result.commandResults) {
+                updateCommandStatusDoc(r.commandId, r.status, r.resultMessage.slice(0, 950)).catch(() => {});
+              }
+            }
           }
           try {
             const resDir = await handle.getDirectoryHandle('command_results', { create: true });
@@ -801,6 +1039,20 @@ function DashboardApp() {
           setLaptops(workingLaptops);
           setSnapshots(workingSnapshots);
           touchUpdatedAt();
+
+          if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+            const uid = auth.currentUser.uid;
+            for (const lap of workingLaptops) {
+              if (updatedCodes.includes(lap.code) || addedCodes.includes(lap.code)) {
+                upsertLaptopDoc(lap, uid).catch(() => {});
+                const latestSnap = workingSnapshots[lap.id]?.[0];
+                if (latestSnap) createReportDoc(lap.id, latestSnap, uid).catch(() => {});
+              }
+            }
+            for (const autoCmd of queuedAutoCommands) {
+              createCommandDoc(autoCmd, uid).catch(() => {});
+            }
+          }
         }
 
         const screenFrames = await readSyncScreens(handle, liveScreensRef.current);
@@ -1098,38 +1350,57 @@ function DashboardApp() {
     loc: SchoolLocation,
     updates: { name: string; address: string; description: string },
   ) => {
-    setLocations((prev) =>
-      prev.map((l) =>
-        l.id === loc.id
-          ? {
-              ...l,
-              name: updates.name.slice(0, 64),
-              address: updates.address.slice(0, 200),
-              description: updates.description.slice(0, 400),
-            }
-          : l,
-      ),
-    );
+    const nextLoc: SchoolLocation = {
+      ...loc,
+      name: updates.name.slice(0, 64),
+      address: updates.address.slice(0, 200),
+      description: updates.description.slice(0, 400),
+    };
+    setLocations((prev) => prev.map((l) => (l.id === loc.id ? nextLoc : l)));
     touchUpdatedAt();
+    if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      upsertLocationDoc(nextLoc, auth.currentUser.uid).catch((err) => reportCloudError(err));
+    }
     notify('Описание локации обновлено', 'success');
   };
 
   const handleSaveLaptop = async (laptopId: string, patch: Partial<LaptopRecord>) => {
+    let updatedTarget: LaptopRecord | null = null;
     setLaptops((prev) =>
       prev
-        .map((l) => (l.id === laptopId ? { ...l, ...patch } : l))
+        .map((l) => {
+          if (l.id !== laptopId) return l;
+          updatedTarget = { ...l, ...patch };
+          return updatedTarget;
+        })
         .sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
     );
     touchUpdatedAt();
+    const hasCloudFields = Object.keys(patch).some(
+      (k) => k !== 'customPhotos' && k !== 'launcherConfig',
+    );
+    if (hasCloudFields && auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      const base = currentStateRef.current.laptops.find((l) => l.id === laptopId);
+      const target = updatedTarget || (base ? { ...base, ...patch } : null);
+      if (target) {
+        upsertLaptopDoc(target, auth.currentUser.uid).catch((err) => reportCloudError(err));
+      }
+    }
   };
 
   const handleMoveToTrash = async (laptopId: string) => {
     const target = laptops.find((l) => l.id === laptopId);
+    const deletedAtIso = new Date().toISOString();
     setLaptops((prev) =>
-      prev.map((l) => (l.id === laptopId ? { ...l, deletedAtIso: new Date().toISOString() } : l)),
+      prev.map((l) => (l.id === laptopId ? { ...l, deletedAtIso } : l)),
     );
     closeLaptopPage();
     touchUpdatedAt();
+    if (target && auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      upsertLaptopDoc({ ...target, deletedAtIso }, auth.currentUser.uid).catch((err) =>
+        reportCloudError(err),
+      );
+    }
     notify(`${target?.code || 'Ноутбук'} перемещён в корзину`, 'info');
   };
 
@@ -1144,6 +1415,11 @@ function DashboardApp() {
       }),
     );
     touchUpdatedAt();
+    if (target && auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      const copy = { ...target };
+      delete copy.deletedAtIso;
+      upsertLaptopDoc(copy, auth.currentUser.uid).catch((err) => reportCloudError(err));
+    }
     notify(`${target?.code || 'Ноутбук'} восстановлен`, 'success');
   };
 
@@ -1156,6 +1432,9 @@ function DashboardApp() {
     });
     if (selectedLaptopId === laptopId) closeLaptopPage();
     touchUpdatedAt();
+    if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      deleteLaptopDoc(laptopId).catch((err) => reportCloudError(err));
+    }
     notify('Карточка удалена навсегда', 'info');
   };
 
@@ -1168,6 +1447,11 @@ function DashboardApp() {
       return next;
     });
     touchUpdatedAt();
+    if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      for (const id of trashedIds) {
+        deleteLaptopDoc(id).catch((err) => reportCloudError(err));
+      }
+    }
     notify('Корзина очищена', 'info');
   };
 
@@ -1179,7 +1463,7 @@ function DashboardApp() {
     const cmdId = makeId('cmd');
     const newCmd: AgentCommandRecord = {
       id: cmdId,
-      ownerId: 'local',
+      ownerId: auth.currentUser?.uid || 'local',
       laptopId: laptop.id,
       laptopCode: laptop.code,
       hostname: laptop.hostname || 'UNKNOWN',
@@ -1191,6 +1475,9 @@ function DashboardApp() {
     };
     setCommands((prev) => [newCmd, ...prev].slice(0, 80));
     touchUpdatedAt();
+    if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      createCommandDoc(newCmd, auth.currentUser.uid).catch((err) => reportCloudError(err));
+    }
 
     if (folderHandleRef.current) {
       try {
@@ -1272,6 +1559,13 @@ function DashboardApp() {
         lastSeenAtIso: a.lastSeenAtIso || a.startedAtIso || nowIso,
       }));
       setActivityLogs((prev) => mergeIncomingActivity(prev, mapped, [...laptops.filter((l) => l.id !== laptopId), nextRecord]).next);
+    }
+
+    if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      const uid = auth.currentUser.uid;
+      upsertLaptopDoc(nextRecord, uid)
+        .then(() => createReportDoc(laptopId, snapshot, uid))
+        .catch((err) => reportCloudError(err));
     }
 
     for (const cmdType of autoCmdTypes) {
@@ -1379,13 +1673,21 @@ function DashboardApp() {
       [...prev, newLap].sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true })),
     );
     touchUpdatedAt();
+    if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      upsertLaptopDoc(newLap, auth.currentUser.uid).catch((err) => reportCloudError(err));
+    }
     openLaptopPage(laptopId);
     notify(`Карточка ${params.code} создана`, 'success');
   };
 
   const handleUpdateSettings = async (updates: Partial<SchoolSettings>) => {
-    setSettings((prev) => ({ ...prev, ...updates }));
+    const nextSettings: SchoolSettings = { ...currentStateRef.current.settings, ...updates };
+    setSettings(nextSettings);
     touchUpdatedAt();
+    const hasCloudFields = Object.keys(updates).some((k) => k !== 'launcher');
+    if (hasCloudFields && auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      upsertSettingsDoc(nextSettings, auth.currentUser.uid).catch((err) => reportCloudError(err));
+    }
     notify('Настройки сохранены', 'success');
   };
 
@@ -1434,6 +1736,12 @@ function DashboardApp() {
       );
       setActivityLogs((prev) => [...newActs, ...prev].slice(0, 800));
       touchUpdatedAt();
+      if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+        const uid = auth.currentUser.uid;
+        Promise.all(newLaptops.map((lap) => upsertLaptopDoc(lap, uid)))
+          .then(() => Promise.all(newActs.slice(0, 30).map((act) => upsertActivityLogDoc(act, uid))))
+          .catch((err) => reportCloudError(err));
+      }
       closeLaptopPage();
       setSection('laptops');
       notify(`Загружено демо-ноутбуков: ${added}`, 'success');
@@ -1766,6 +2074,16 @@ function DashboardApp() {
         </nav>
 
         <div className="p-4 border-t border-[#E5E7EB] space-y-2.5">
+          <CloudAuthSidebar
+            authReady={authReady}
+            user={authUser}
+            cloudStatus={cloudStatus}
+            cloudError={cloudError}
+            localSummary={localMigrationSummary}
+            onSignIn={handleGoogleSignIn}
+            onSignOut={handleGoogleSignOut}
+            onOpenMigrate={() => setMigrateModalOpen(true)}
+          />
           <div className="min-w-0">
             <div className="text-xs font-medium text-[#111827] truncate">
               {connectedFolderName ? `Папка: ${connectedFolderName}` : 'Локальная база'}
@@ -1829,22 +2147,43 @@ function DashboardApp() {
               {sectionTitle}
             </h1>
           </div>
-          {section !== 'agent' && (
-            <HoverTooltip
-              title="Создать карточку вручную"
-              description="Подходит для нового ноутбука без установленного агента: можно сразу указать номер, филиал, фото и приметы."
-              placement="bottom"
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={authUser ? handleGoogleSignOut : handleGoogleSignIn}
+              disabled={!authReady}
+              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-xl border border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F8FAFC] transition-colors disabled:opacity-60"
+              title={authUser ? `Выйти (${authUser.email || 'Google'})` : 'Войти через Google'}
             >
-              <button
-                type="button"
-                onClick={() => setAddModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
+              {authUser ? (
+                <>
+                  <Cloud className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <LogOut className="w-3.5 h-3.5 text-[#64748B]" />
+                </>
+              ) : (
+                <>
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Войти</span>
+                </>
+              )}
+            </button>
+            {section !== 'agent' && (
+              <HoverTooltip
+                title="Создать карточку вручную"
+                description="Подходит для нового ноутбука без установленного агента: можно сразу указать номер, филиал, фото и приметы."
+                placement="bottom"
               >
-                <Plus className="w-4 h-4" />
-                Добавить ноутбук
-              </button>
-            </HoverTooltip>
-          )}
+                <button
+                  type="button"
+                  onClick={() => setAddModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  Добавить ноутбук
+                </button>
+              </HoverTooltip>
+            )}
+          </div>
         </header>
 
         <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -2464,6 +2803,17 @@ function DashboardApp() {
           onClose={() => setAddModalOpen(false)}
           onCreate={handleCreateFullManual}
           onNotify={notify}
+        />
+      )}
+
+      {/* Safe localStorage -> Firestore Migration Modal */}
+      {migrateModalOpen && authUser && (
+        <CloudMigrationModal
+          localSummary={localMigrationSummary}
+          userEmail={authUser.email || ''}
+          migrating={migratingCloud}
+          onConfirm={handleMigrateToCloud}
+          onClose={() => setMigrateModalOpen(false)}
         />
       )}
 

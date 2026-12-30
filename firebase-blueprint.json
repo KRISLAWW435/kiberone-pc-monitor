@@ -38,6 +38,10 @@
         "ssdFreeGb": { "type": "number" },
         "batteryWearPct": { "type": "number" },
         "batteryCycles": { "type": "integer" },
+        "batteryChargePct": { "type": "number" },
+        "batteryRuntimeMin": { "type": "number" },
+        "batteryDead": { "type": "boolean" },
+        "googleRemoteUrl": { "type": "string", "maxLength": 400 },
         "powerOnline": { "type": "boolean" },
         "powerTier": { "type": "string", "enum": ["strong", "medium", "weak"] },
         "healthStatus": { "type": "string", "enum": ["green", "yellow", "red"] },
@@ -61,6 +65,7 @@
         "agentConnected": { "type": "boolean" },
         "lastSeenAtIso": { "type": "string", "maxLength": 40 },
         "lastReportAtIso": { "type": "string", "maxLength": 40 },
+        "deletedAtIso": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -102,7 +107,8 @@
             "trim_startup",
             "identify_screen",
             "reboot_graceful",
-            "collect_report_now"
+            "collect_report_now",
+            "unlock_browsers"
           ]
         },
         "status": { "type": "string", "enum": ["queued", "sent", "done", "error"] },
@@ -122,10 +128,14 @@
         "laptopId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "laptopCode": { "type": "string", "maxLength": 24 },
         "locationKey": { "type": "string", "enum": ["pobeda", "mongora"] },
+        "hostname": { "type": "string", "maxLength": 80 },
         "date": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "appName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "windowTitle": { "type": "string", "maxLength": 160 },
         "category": { "type": "string", "enum": ["study", "browser", "game", "system"] },
         "minutes": { "type": "integer" },
+        "startedAtIso": { "type": "string", "maxLength": 40 },
+        "lastSeenAtIso": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
