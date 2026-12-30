@@ -416,6 +416,7 @@ function DashboardApp() {
   const lastHeartbeatPushRef = useRef<Record<string, { atMs: number; sig: string }>>({});
   const lastActivityPushSigRef = useRef<Record<string, string>>({});
   const cloudActivityIdsRef = useRef<Set<string>>(new Set());
+  const cloudLaptopIdsRef = useRef<Set<string>>(new Set());
 
   // Activity filter & refresh state
   const [activityLaptopFilter, setActivityLaptopFilter] = useState<string>('all');
@@ -640,10 +641,12 @@ function DashboardApp() {
         setCloudStatus('synced');
       },
       onLaptops: (cloudLaps) => {
+        const nextLapIds = new Set(cloudLaps.map((l) => l.id));
+        cloudLaptopIdsRef.current = nextLapIds;
         setCloudKnownIds((prev) => ({
           ...prev,
           hydrated: true,
-          laptops: new Set(cloudLaps.map((l) => l.id)),
+          laptops: nextLapIds,
         }));
         if (cloudLaps.length > 0 || cloudHydratedRef.current.laptops) {
           cloudHydratedRef.current.laptops = true;
@@ -1024,6 +1027,19 @@ function DashboardApp() {
           if (rdb.syncFolderPath) setSyncFolderPath(rdb.syncFolderPath);
           setUpdatedAtIso(rdb.updatedAtIso);
           mergedAny = true;
+
+          // Ensure laptops pulled from kiberone_db.json are also pushed to cloud if missing there
+          if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+            const uid = auth.currentUser.uid;
+            for (const lap of workingLaptops) {
+              if (!cloudLaptopIdsRef.current.has(lap.id)) {
+                cloudLaptopIdsRef.current.add(lap.id);
+                upsertLaptopDoc(lap, uid, false).catch(() => {
+                  cloudLaptopIdsRef.current.delete(lap.id);
+                });
+              }
+            }
+          }
         } else if (!result.remoteDb && localState.laptops.length > 0) {
           await saveDbSnapshotToFolder(handle, localState).catch(() => {});
         }
@@ -1064,8 +1080,18 @@ function DashboardApp() {
         }
 
         const seenIds = new Set(ignoredReportIdsRef.current);
+        const knownHosts = new Set(
+          workingLaptops
+            .map((l) => (l.hostname || '').trim().toUpperCase())
+            .filter(Boolean),
+        );
         const freshReports = [...result.incomingReports]
-          .filter((r) => !seenIds.has(r.id))
+          .filter((r) => {
+            if (!seenIds.has(r.id)) return true;
+            // Re-import if this PC's report is still in Drive but no card exists for it (neither active nor trashed)
+            const repHost = (r.hostname || '').trim().toUpperCase();
+            return Boolean(repHost && !knownHosts.has(repHost));
+          })
           .sort((a, b) => a.receivedAtIso.localeCompare(b.receivedAtIso));
 
         const updatedCodes: string[] = [];
@@ -3033,6 +3059,37 @@ function DashboardApp() {
                   }
                 }
                 notify(`Создана карточка ${code} и привязано записей: ${relinked.length}`, 'success');
+              }}
+              onDeleteUnlinkedHost={async (hostname) => {
+                const cleanHost = hostname.trim();
+                const upper = cleanHost.toUpperCase();
+                const activeIds = new Set(activeLaptops.map((l) => l.id));
+                const nextLogs = activityLogs.filter((row) => {
+                  const rowHost = (row.hostname || row.laptopCode || '').trim().toUpperCase();
+                  return !(row.laptopId === `host_${upper}` || (!activeIds.has(row.laptopId) && rowHost === upper));
+                });
+                const removedCount = activityLogs.length - nextLogs.length;
+                setActivityLogs(nextLogs);
+                touchUpdatedAt();
+                let removedFile = false;
+                if (folderHandleRef.current) {
+                  try {
+                    const perm = await ensureFolderPermission(folderHandleRef.current, false);
+                    if (perm === 'granted') {
+                      const actDir = await folderHandleRef.current.getDirectoryHandle('activity', { create: false });
+                      await actDir.removeEntry(`${cleanHost}.json`);
+                      removedFile = true;
+                    }
+                  } catch {
+                    // File may already be absent or named differently
+                  }
+                }
+                notify(
+                  removedFile
+                    ? `Удалены старые записи (${removedCount}) и файл ${cleanHost}.json с Диска`
+                    : `Удалены старые записи для ${cleanHost} (${removedCount})`,
+                  'info',
+                );
               }}
             />
           )}

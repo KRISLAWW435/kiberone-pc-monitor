@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, AlertTriangle, Clock, Globe, Link2, Plus, RefreshCw } from 'lucide-react';
+import { Activity, AlertTriangle, Clock, Globe, Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
   LOCATION_LABELS,
   type ActivityLogRecord,
@@ -28,6 +28,7 @@ interface ActivityViewProps {
   onGoToAgent: () => void;
   onLinkHostToLaptop?: (hostname: string, laptopId: string) => void;
   onCreateLaptopForHost?: (hostname: string, locationKey: LocationKey) => void;
+  onDeleteUnlinkedHost?: (hostname: string) => void;
 }
 
 const CAT_LABELS: Record<ActivityLogRecord['category'], string> = {
@@ -105,6 +106,7 @@ export function ActivityView({
   onGoToAgent,
   onLinkHostToLaptop,
   onCreateLaptopForHost,
+  onDeleteUnlinkedHost,
 }: ActivityViewProps) {
   const [locFilter, setLocFilter] = useState<'all' | LocationKey>('all');
   const [dateFilter, setDateFilter] = useState<string>('all');
@@ -447,6 +449,18 @@ export function ActivityView({
                           Создать карточку
                         </button>
                       </div>
+                    )}
+
+                    {onDeleteUnlinkedHost && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteUnlinkedHost(item.hostname)}
+                        className="p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-red-50 rounded-lg transition-colors"
+                        title={`Удалить старые записи для ${item.hostname}`}
+                        aria-label={`Удалить старые записи для ${item.hostname}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     )}
                   </div>
                 </div>
