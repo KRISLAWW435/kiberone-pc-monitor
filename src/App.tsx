@@ -6,9 +6,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Cpu,
   Laptop,
   Lock,
-  MapPin,
   Menu,
   Monitor,
   Plus,
@@ -29,9 +29,11 @@ import {
   type LauncherConfig,
   type LocationKey,
   type PendingAgentReport,
+  type PersonalDeviceRecord,
   type PowerTier,
   type SchoolLocation,
   type SchoolSettings,
+  type SoftwareProfile,
   type UsageStatus,
 } from './types';
 import {
@@ -41,6 +43,8 @@ import {
   getNextLaptopCode,
   type ParsedReportResult,
 } from './lib/diagnostics';
+import { getLaptopPowerScore } from './lib/powerAndSoftware';
+import { createDefaultPersonalDevices } from './lib/personalDevices';
 import {
   createDefaultLocations,
   loadLocalState,
@@ -53,7 +57,6 @@ import {
   HEALTH_WEIGHT,
   LAST_CLEANUP_KEY,
   OVERRIDE_MIGRATION_KEY,
-  POWER_WEIGHT,
   loadIgnoredReportIds,
   makeId,
   mergeIncomingActivity,
@@ -71,10 +74,10 @@ import { AppSidebar, type NavItemConfig } from './components/AppSidebar';
 import { LaptopsCatalogView } from './components/LaptopsCatalogView';
 import { LaptopDetailPage } from './components/LaptopDetailPage';
 import { LauncherView } from './components/LauncherView';
-import { LocationsView } from './components/LocationsView';
 import { MonitoringView } from './components/MonitoringView';
 import { UploadAgentView } from './components/UploadAgentView';
 import { ActivityView } from './components/ActivityView';
+import { MyPcView } from './components/MyPcView';
 import { TrashView } from './components/TrashView';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from './lib/firebase';
@@ -85,6 +88,7 @@ import {
   createReportDoc,
   deleteCommandDoc,
   deleteLaptopDoc,
+  deleteSoftwareProfileDoc,
   fetchLaptopReports,
   migrateLocalStateToFirestore,
   pruneOldCloudRecords,
@@ -94,6 +98,7 @@ import {
   upsertLaptopDoc,
   upsertLocationDoc,
   upsertSettingsDoc,
+  upsertSoftwareProfileDoc,
   type CloudKnownIds,
 } from './lib/firestoreSync';
 import { AccountHeaderMenu, CloudMigrationModal } from './components/CloudSyncControls';
@@ -131,6 +136,12 @@ function DashboardApp() {
   const [updatedAtIso, setUpdatedAtIso] = useState<string>(initialState.updatedAtIso);
   const [revision, setRevision] = useState<number>(initialState.revision || 0);
   const [deletedLaptopIds, setDeletedLaptopIds] = useState<string[]>(() => initialState.deletedLaptopIds || []);
+  const [customSoftwareProfiles, setCustomSoftwareProfiles] = useState<SoftwareProfile[]>(
+    () => initialState.customSoftwareProfiles || [],
+  );
+  const [personalDevices, setPersonalDevices] = useState<PersonalDeviceRecord[]>(
+    () => initialState.personalDevices ?? createDefaultPersonalDevices(),
+  );
 
   const [selectedLaptopId, setSelectedLaptopId] = useState<string | null>(() => readHashLaptopId());
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -320,6 +331,8 @@ function DashboardApp() {
       updatedAtIso,
       revision,
       deletedLaptopIds,
+      customSoftwareProfiles,
+      personalDevices,
     }),
     [
       locations,
@@ -332,6 +345,8 @@ function DashboardApp() {
       updatedAtIso,
       revision,
       deletedLaptopIds,
+      customSoftwareProfiles,
+      personalDevices,
     ],
   );
 
@@ -586,6 +601,16 @@ function DashboardApp() {
         }
         setCloudStatus('synced');
       },
+      onSoftwareProfiles: (cloudProfiles) => {
+        if (cloudProfiles.length > 0) {
+          setCustomSoftwareProfiles((prev) => {
+            const byId = new Map<string, SoftwareProfile>();
+            for (const p of prev) byId.set(p.id, p);
+            for (const cp of cloudProfiles) byId.set(cp.id, cp);
+            return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+          });
+        }
+      },
       onLaptops: (cloudLaps) => {
         const prevCloudIds = cloudLaptopIdsRef.current;
         const nextLapIds = new Set(cloudLaps.map((l) => l.id));
@@ -830,6 +855,48 @@ function DashboardApp() {
       upsertLocationDoc(nextLoc, auth.currentUser.uid).catch((err) => reportCloudError(err));
     }
     notify('Описание локации обновлено', 'success');
+  };
+
+  const handleSaveCustomProfile = async (profile: SoftwareProfile) => {
+    setCustomSoftwareProfiles((prev) => {
+      const next = prev.filter((p) => p.id !== profile.id);
+      next.push(profile);
+      return next.sort((a, b) => a.name.localeCompare(b.name, 'ru')).slice(0, 40);
+    });
+    touchUpdatedAt();
+    if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      upsertSoftwareProfileDoc(profile, auth.currentUser.uid).catch((err) => {
+        console.warn('Could not sync software profile to Firestore:', err);
+      });
+    }
+    notify(`Профиль «${profile.name}» сохранён`, 'success');
+  };
+
+  const handleDeleteCustomProfile = async (profileId: string) => {
+    setCustomSoftwareProfiles((prev) => prev.filter((p) => p.id !== profileId));
+    touchUpdatedAt();
+    if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      deleteSoftwareProfileDoc(profileId).catch((err) => {
+        console.warn('Could not delete software profile from Firestore:', err);
+      });
+    }
+    notify('Профиль программы удалён', 'info');
+  };
+
+  const handleSavePersonalDevice = (device: PersonalDeviceRecord) => {
+    setPersonalDevices((prev) => {
+      const idx = prev.findIndex((d) => d.id === device.id);
+      if (idx === -1) return [...prev, device];
+      const next = [...prev];
+      next[idx] = device;
+      return next;
+    });
+    touchUpdatedAt();
+  };
+
+  const handleDeletePersonalDevice = (deviceId: string) => {
+    setPersonalDevices((prev) => prev.filter((d) => d.id !== deviceId));
+    touchUpdatedAt();
   };
 
   const handleSaveLaptop = async (laptopId: string, patch: Partial<LaptopRecord>) => {
@@ -1552,14 +1619,14 @@ function DashboardApp() {
     return [...list].sort((a, b) => {
       switch (sortBy) {
         case 'power_desc': {
-          const tierDiff = POWER_WEIGHT[b.powerTier] - POWER_WEIGHT[a.powerTier];
-          if (tierDiff !== 0) return tierDiff;
+          const scoreDiff = getLaptopPowerScore(b).total - getLaptopPowerScore(a).total;
+          if (scoreDiff !== 0) return scoreDiff;
           if (b.ramGb !== a.ramGb) return b.ramGb - a.ramGb;
           return (b.ssdFreeGb || 0) - (a.ssdFreeGb || 0);
         }
         case 'power_asc': {
-          const tierDiff = POWER_WEIGHT[a.powerTier] - POWER_WEIGHT[b.powerTier];
-          if (tierDiff !== 0) return tierDiff;
+          const scoreDiff = getLaptopPowerScore(a).total - getLaptopPowerScore(b).total;
+          if (scoreDiff !== 0) return scoreDiff;
           if (a.ramGb !== b.ramGb) return a.ramGb - b.ramGb;
           return (a.ssdFreeGb || 0) - (b.ssdFreeGb || 0);
         }
@@ -1659,7 +1726,7 @@ function DashboardApp() {
       id: 'laptops',
       label: 'Ноутбуки',
       icon: Laptop,
-      hint: 'Весь парк ноутбуков: фильтры по филиалу и состоянию, цветные значки узлов и подробные карточки.',
+      hint: 'Весь парк, филиалы Победа и Монгора, индекс мощности 1–100, сравнение моделей и проверка под программы.',
     },
     {
       id: 'monitoring',
@@ -1675,12 +1742,6 @@ function DashboardApp() {
       hint: 'Лёгкий лаунчер урока: выбор разрешённых программ, папок и сайтов (с замочком по PIN-коду или режимом «Чистый стол») для всех браузеров сразу.',
     },
     {
-      id: 'locations',
-      label: 'Локации',
-      icon: MapPin,
-      hint: 'Разделение по классам «Победа» и «Монгора»: готовность к урокам и перенос ноутбуков между филиалами.',
-    },
-    {
       id: 'agent',
       label: 'Агент и отчёты',
       icon: UploadCloud,
@@ -1691,6 +1752,13 @@ function DashboardApp() {
       label: 'Активность',
       icon: Activity,
       hint: 'Журнал программ и вкладок браузера по времени: во сколько и сколько минут работали ученики на каждом ПК.',
+    },
+    {
+      id: 'my_pc',
+      label: 'Моё ПК',
+      icon: Cpu,
+      badge: personalDevices.length || undefined,
+      hint: 'Проверка вашего ПК и ноутбука управляющей: скрипт запуска, характеристики, что плохо и что улучшить. Хранится отдельно от школьных ноутбуков.',
     },
     {
       id: 'trash',
@@ -1710,12 +1778,12 @@ function DashboardApp() {
           ? 'Мониторинг экранов'
           : section === 'launcher'
             ? 'Лаунчер урока'
-            : section === 'locations'
-              ? 'Локации'
-              : section === 'agent'
-                ? 'Агент и отчёты'
-                : section === 'activity'
-                  ? 'Аналитика активности'
+            : section === 'agent'
+              ? 'Агент и отчёты'
+              : section === 'activity'
+                ? 'Аналитика активности'
+                : section === 'my_pc'
+                  ? 'Моё ПК'
                   : 'Корзина';
 
   return (
@@ -1790,7 +1858,7 @@ function DashboardApp() {
               onSignOut={handleGoogleSignOut}
               onOpenMigrate={() => setMigrateModalOpen(true)}
             />
-            {section !== 'agent' && (
+            {section !== 'agent' && section !== 'my_pc' && (
               <HoverTooltip
                 title="Создать карточку вручную"
                 description="Подходит для нового ноутбука без установленного агента: можно сразу указать номер, филиал, фото и приметы."
@@ -1835,11 +1903,16 @@ function DashboardApp() {
             />
           ) : section === 'laptops' ? (
             <LaptopsCatalogView
+              locations={locations}
               locationStats={locationStats}
               allActiveLaptops={activeLaptops}
               activeLaptopsCount={activeLaptops.length}
               filteredAndSortedLaptops={filteredAndSortedLaptops}
               settings={settings}
+              customSoftwareProfiles={customSoftwareProfiles}
+              onSaveCustomProfile={handleSaveCustomProfile}
+              onDeleteCustomProfile={handleDeleteCustomProfile}
+              onUpdateLocation={handleUpdateLocation}
               searchQuery={searchQuery}
               onSearchQueryChange={setSearchQuery}
               sortBy={sortBy}
@@ -1881,16 +1954,6 @@ function DashboardApp() {
               canConnectFolder={supportsDirectoryPicker()}
               isSignedIn={Boolean(authUser)}
               onSignIn={handleGoogleSignIn}
-            />
-          )}
-
-          {section === 'locations' && (
-            <LocationsView
-              locations={locations}
-              laptops={activeLaptops}
-              onUpdateLocation={handleUpdateLocation}
-              onSelectLaptop={(id) => openLaptopPage(id)}
-              onMoveLaptop={(id, toLoc) => handleSaveLaptop(id, { locationKey: toLoc })}
             />
           )}
 
@@ -2091,6 +2154,16 @@ function DashboardApp() {
                   'info',
                 );
               }}
+            />
+          )}
+
+          {section === 'my_pc' && (
+            <MyPcView
+              devices={personalDevices}
+              schoolLaptops={activeLaptops}
+              onSaveDevice={handleSavePersonalDevice}
+              onDeleteDevice={handleDeletePersonalDevice}
+              onNotify={notify}
             />
           )}
 

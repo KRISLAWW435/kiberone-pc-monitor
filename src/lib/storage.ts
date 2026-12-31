@@ -5,6 +5,7 @@ import type {
   LaptopRecord,
   LiveScreenFrame,
   PendingAgentReport,
+  PersonalDeviceRecord,
   SchoolLocation,
   SchoolSettings,
   SoftwareProfile,
@@ -25,6 +26,7 @@ export interface PersistedState {
   revision?: number;
   deletedLaptopIds?: string[];
   customSoftwareProfiles?: SoftwareProfile[];
+  personalDevices?: PersonalDeviceRecord[];
 }
 
 export function createDefaultLocations(): SchoolLocation[] {
@@ -90,6 +92,21 @@ export function loadLocalState(): PersistedState {
         customSoftwareProfiles: Array.isArray(parsed.customSoftwareProfiles)
           ? parsed.customSoftwareProfiles.slice(0, 40)
           : [],
+        personalDevices: Array.isArray(parsed.personalDevices)
+          ? parsed.personalDevices.slice(0, 20).map((d) =>
+              d &&
+              d.id === 'personal_my_desktop' &&
+              d.startupCount === 17 &&
+              (!d.startupNames || d.startupNames.length === 0)
+                ? {
+                    ...d,
+                    startupCount: 9,
+                    criticalErrorsSummary:
+                      'В основном сетевые сообщения (VPN / локальная сеть) и 1 сбой обновления',
+                  }
+                : d,
+            )
+          : undefined,
       };
     }
   } catch {

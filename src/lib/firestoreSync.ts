@@ -30,6 +30,9 @@ import {
   type ProgramFit,
   type SchoolLocation,
   type SchoolSettings,
+  type SoftwareCategory,
+  type SoftwareProfile,
+  type CpuTierNeeded,
   type UsageStatus,
 } from '../types';
 import type { PersistedState } from './storage';
@@ -437,6 +440,7 @@ export interface CloudSnapshotCallbacks {
   onCommands: (commands: AgentCommandRecord[]) => void;
   onActivityLogs: (logs: ActivityLogRecord[]) => void;
   onSettings: (settings: SchoolSettings | null) => void;
+  onSoftwareProfiles?: (profiles: SoftwareProfile[]) => void;
   onError: (err: Error) => void;
 }
 
@@ -635,6 +639,50 @@ export function subscribeToSchoolCollections(
       handleErr('school_settings'),
     ),
   );
+
+  if (callbacks.onSoftwareProfiles) {
+    const onProfiles = callbacks.onSoftwareProfiles;
+    unsubs.push(
+      onSnapshot(
+        scopedQuery('software_profiles', uid, 60, admin),
+        (snap) => {
+          const list: SoftwareProfile[] = snap.docs.map((d) => {
+            const data = d.data();
+            const cat =
+              data.category === 'website' || data.category === 'game_engine'
+                ? data.category
+                : 'program';
+            const cpuTier =
+              data.cpuTierNeeded === 'mid' || data.cpuTierNeeded === 'high'
+                ? data.cpuTierNeeded
+                : 'basic';
+            return {
+              id: d.id,
+              name: String(data.name || ''),
+              category: cat as SoftwareCategory,
+              minRamGb: clampInt(data.minRamGb, 1, 128, 4),
+              recRamGb: clampInt(data.recRamGb, 1, 256, 8),
+              minSsdFreeGb: clampInt(data.minSsdFreeGb, 0, 1000, 5),
+              needsDedicatedGpu: Boolean(data.needsDedicatedGpu),
+              recommendsDedicatedGpu: Boolean(data.recommendsDedicatedGpu),
+              cpuTierNeeded: cpuTier as CpuTierNeeded,
+              isBrowserBased: Boolean(data.isBrowserBased),
+              summary: String(data.summary || ''),
+              cpuRequirementText: data.cpuRequirementText ? String(data.cpuRequirementText) : undefined,
+              gpuRequirementText: data.gpuRequirementText ? String(data.gpuRequirementText) : undefined,
+              isCustom: true,
+            };
+          });
+          list.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+          onProfiles(list);
+        },
+        (error) => {
+          // Graceful no-op if security rules for software_profiles aren't deployed yet
+          console.warn('software_profiles listener unavailable:', error instanceof Error ? error.message : String(error));
+        },
+      ),
+    );
+  }
 
   return () => {
     unsubs.forEach((fn) => fn());
@@ -1276,4 +1324,86 @@ export async function pruneOldCloudRecords(
 
   return { deletedActivity, deletedReports };
 }
+
+function buildSoftwareProfilePayload(profile: SoftwareProfile, ownerId: string) {
+  const category: SoftwareCategory =
+    profile.category === 'website' || profile.category === 'game_engine'
+      ? profile.category
+      : 'program';
+  const cpuTierNeeded: CpuTierNeeded =
+    profile.cpuTierNeeded === 'mid' || profile.cpuTierNeeded === 'high'
+      ? profile.cpuTierNeeded
+      : 'basic';
+  const payload: Record<string, unknown> = {
+    ownerId: sanitizeFirestoreId(ownerId, 'usr'),
+    name: truncStr(profile.name, 80).trim() || 'Программа',
+    category,
+    minRamGb: clampInt(profile.minRamGb, 1, 128, 4),
+    recRamGb: clampInt(Math.max(profile.minRamGb, profile.recRamGb), 1, 256, 8),
+    minSsdFreeGb: clampInt(profile.minSsdFreeGb, 0, 1000, 5),
+    needsDedicatedGpu: Boolean(profile.needsDedicatedGpu),
+    recommendsDedicatedGpu: Boolean(profile.recommendsDedicatedGpu || profile.needsDedicatedGpu),
+    cpuTierNeeded,
+    isBrowserBased: Boolean(profile.isBrowserBased),
+    summary: truncStr(profile.summary, 400),
+  };
+  if (profile.cpuRequirementText) {
+    payload.cpuRequirementText = truncStr(profile.cpuRequirementText, 160);
+  }
+  if (profile.gpuRequirementText) {
+    payload.gpuRequirementText = truncStr(profile.gpuRequirementText, 160);
+  }
+  return payload;
+}
+
+export async function upsertSoftwareProfileDoc(
+  profile: SoftwareProfile,
+  uid: string,
+): Promise<void> {
+  const id = sanitizeFirestoreId(profile.id, 'sw');
+  const path = `software_profiles/${id}`;
+  const ref = doc(db, 'software_profiles', id);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existingOwner = String(snap.data()?.ownerId || uid);
+      const payload = buildSoftwareProfilePayload(profile, existingOwner);
+      await updateDoc(ref, {
+        name: payload.name,
+        category: payload.category,
+        minRamGb: payload.minRamGb,
+        recRamGb: payload.recRamGb,
+        minSsdFreeGb: payload.minSsdFreeGb,
+        needsDedicatedGpu: payload.needsDedicatedGpu,
+        recommendsDedicatedGpu: payload.recommendsDedicatedGpu,
+        cpuTierNeeded: payload.cpuTierNeeded,
+        isBrowserBased: payload.isBrowserBased,
+        summary: payload.summary,
+        ...(payload.cpuRequirementText !== undefined ? { cpuRequirementText: payload.cpuRequirementText } : {}),
+        ...(payload.gpuRequirementText !== undefined ? { gpuRequirementText: payload.gpuRequirementText } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const payload = buildSoftwareProfilePayload(profile, uid);
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteSoftwareProfileDoc(profileId: string): Promise<void> {
+  const id = sanitizeFirestoreId(profileId, 'sw');
+  const path = `software_profiles/${id}`;
+  try {
+    await deleteDoc(doc(db, 'software_profiles', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 

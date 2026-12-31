@@ -161,6 +161,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "agentToken", "autoCleanTemp", "autoDefenderScan", "autoRefreshOnConnect", "batteryWarnPct", "diskWarnGb", "whitelistApps", "createdAt", "updatedAt"]
+    },
+    "SoftwareProfile": {
+      "title": "SoftwareProfile",
+      "description": "Пользовательский профиль требований программы или онлайн-сервиса для проверки ноутбуков школы",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["program", "website", "game_engine"] },
+        "minRamGb": { "type": "integer" },
+        "recRamGb": { "type": "integer" },
+        "minSsdFreeGb": { "type": "integer" },
+        "needsDedicatedGpu": { "type": "boolean" },
+        "recommendsDedicatedGpu": { "type": "boolean" },
+        "cpuTierNeeded": { "type": "string", "enum": ["basic", "mid", "high"] },
+        "isBrowserBased": { "type": "boolean" },
+        "summary": { "type": "string", "maxLength": 400 },
+        "cpuRequirementText": { "type": "string", "maxLength": 160 },
+        "gpuRequirementText": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "category", "minRamGb", "recRamGb", "minSsdFreeGb", "needsDedicatedGpu", "recommendsDedicatedGpu", "cpuTierNeeded", "isBrowserBased", "summary", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -187,6 +210,10 @@
     "/school_settings/{settingsId}": {
       "schema": { "$ref": "#/entities/SchoolSettings" },
       "description": "Настройки токена агента и правил авто-лечения"
+    },
+    "/software_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/SoftwareProfile" },
+      "description": "Пользовательские профили требований программ и сайтов для обоих филиалов"
     }
   }
 }

@@ -2,16 +2,20 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeftRight,
   BatteryCharging,
   Check,
   CheckCircle2,
   CheckSquare,
+  Cpu,
+  Edit3,
   ExternalLink,
   HardDrive,
   Laptop,
   LayoutGrid,
   List,
   MapPin,
+  Scale,
   Search,
   Send,
   ShieldCheck,
@@ -30,13 +34,18 @@ import {
   type LaptopRecord,
   type LocationKey,
   type PowerTier,
+  type SchoolLocation,
   type SchoolSettings,
+  type SoftwareProfile,
   type UsageStatus,
 } from '../types';
 import { buildLaptopDiagnosticsBreakdown, type SubsystemDiagnostic } from '../lib/diagnostics';
+import { getLaptopPowerScore, getPowerScoreTone } from '../lib/powerAndSoftware';
 import type { LocationStatItem, SortOption } from '../lib/syncHelpers';
 import { HoverTooltip } from './HoverTooltip';
 import { LaptopImage } from './LaptopImage';
+import { ModelsCompareTab } from './ModelsCompareTab';
+import { SoftwareCheckTab } from './SoftwareCheckTab';
 
 const CARD_NODE_ICONS: Record<'battery' | 'disk' | 'system' | 'security', typeof BatteryCharging> = {
   battery: BatteryCharging,
@@ -53,11 +62,16 @@ const CARD_NODE_SHORT_NAMES: Record<'battery' | 'disk' | 'system' | 'security', 
 };
 
 interface LaptopsCatalogViewProps {
+  locations: SchoolLocation[];
   locationStats: LocationStatItem[];
   allActiveLaptops: LaptopRecord[];
   activeLaptopsCount: number;
   filteredAndSortedLaptops: LaptopRecord[];
   settings: SchoolSettings;
+  customSoftwareProfiles: SoftwareProfile[];
+  onSaveCustomProfile: (profile: SoftwareProfile) => Promise<void>;
+  onDeleteCustomProfile: (profileId: string) => Promise<void>;
+  onUpdateLocation: (loc: SchoolLocation, updates: { name: string; address: string; description: string }) => Promise<void>;
   searchQuery: string;
   onSearchQueryChange: (val: string) => void;
   sortBy: SortOption;
@@ -86,11 +100,16 @@ interface LaptopsCatalogViewProps {
 }
 
 export function LaptopsCatalogView({
+  locations,
   locationStats,
   allActiveLaptops,
   activeLaptopsCount,
   filteredAndSortedLaptops,
   settings,
+  customSoftwareProfiles,
+  onSaveCustomProfile,
+  onDeleteCustomProfile,
+  onUpdateLocation,
   searchQuery,
   onSearchQueryChange,
   sortBy,
@@ -113,9 +132,27 @@ export function LaptopsCatalogView({
   onOpenAgentSection,
   onLoadDemo,
 }: LaptopsCatalogViewProps) {
+  const [activeTab, setActiveTab] = useState<'catalog' | 'models' | 'software'>('catalog');
+  const [editingLocId, setEditingLocId] = useState<string | null>(null);
+  const [locForm, setLocForm] = useState({ name: '', address: '', description: '' });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkCommand, setBulkCommand] = useState<CommandType>('collect_report_now');
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  const startEditLocation = (loc: SchoolLocation) => {
+    setEditingLocId(loc.id);
+    setLocForm({ name: loc.name, address: loc.address, description: loc.description });
+  };
+
+  const saveEditLocation = async (loc: SchoolLocation) => {
+    if (!locForm.name.trim()) return;
+    await onUpdateLocation(loc, {
+      name: locForm.name.trim(),
+      address: locForm.address.trim(),
+      description: locForm.description.trim(),
+    });
+    setEditingLocId(null);
+  };
 
   // Keep selection valid as cards are removed or trashed
   useEffect(() => {
@@ -219,50 +256,224 @@ export function LaptopsCatalogView({
 
   return (
     <div className="space-y-6 animate-fade-up">
-      {/* Two-location overview cards */}
+      {/* 3-tab section switcher */}
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-white border border-[#E5E7EB] rounded-2xl">
+        <button
+          type="button"
+          onClick={() => setActiveTab('catalog')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
+            activeTab === 'catalog'
+              ? 'bg-[#2563EB] text-white'
+              : 'text-[#475569] hover:bg-[#F3F4F6] hover:text-[#111827]'
+          }`}
+        >
+          <Laptop className="w-4 h-4 shrink-0" />
+          Каталог и филиалы
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('models')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
+            activeTab === 'models'
+              ? 'bg-[#2563EB] text-white'
+              : 'text-[#475569] hover:bg-[#F3F4F6] hover:text-[#111827]'
+          }`}
+        >
+          <Scale className="w-4 h-4 shrink-0" />
+          Модели и сравнение
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('software')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
+            activeTab === 'software'
+              ? 'bg-[#2563EB] text-white'
+              : 'text-[#475569] hover:bg-[#F3F4F6] hover:text-[#111827]'
+          }`}
+        >
+          <Cpu className="w-4 h-4 shrink-0" />
+          Проверка под программу
+        </button>
+      </div>
+
+      {activeTab === 'models' ? (
+        <ModelsCompareTab
+          laptops={allActiveLaptops}
+          onOpenLaptop={onOpenLaptop}
+          onFilterByModel={(modelQuery) => {
+            onLocFilterChange('all');
+            onHealthFilterChange('all');
+            onUsageFilterChange('all');
+            onPowerFilterChange('all');
+            onSearchQueryChange(modelQuery);
+            setActiveTab('catalog');
+          }}
+        />
+      ) : activeTab === 'software' ? (
+        <SoftwareCheckTab
+          laptops={allActiveLaptops}
+          customProfiles={customSoftwareProfiles}
+          onSaveCustomProfile={onSaveCustomProfile}
+          onDeleteCustomProfile={onDeleteCustomProfile}
+          onOpenLaptop={onOpenLaptop}
+        />
+      ) : (
+        <>
+      {/* Two-location overview & inline editing cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
         {locationStats.map((st) => {
           const isSelected = locFilter === st.key;
+          const locMeta = locations.find((l) => l.locationKey === st.key);
+          const isEditing = Boolean(locMeta && editingLocId === locMeta.id);
+          const otherLoc: LocationKey = st.key === 'pobeda' ? 'mongora' : 'pobeda';
+          const branchProblems = allActiveLaptops.filter(
+            (l) => l.locationKey === st.key && (l.healthStatus !== 'green' || l.usageStatus === 'repair'),
+          );
+
           return (
-            <button
+            <div
               key={st.key}
-              type="button"
-              onClick={() => onLocFilterChange(isSelected ? 'all' : st.key)}
-              className={`text-left bg-white rounded-2xl p-5 border transition-all ${
+              className={`bg-white rounded-2xl p-5 border transition-all flex flex-col ${
                 isSelected
                   ? 'border-[#2563EB] ring-1 ring-[#2563EB]/20'
                   : 'border-[#E5E7EB] hover:border-[#CBD5E1]'
               }`}
             >
-              <div className="flex items-baseline justify-between gap-4">
-                <div>
-                  <div className="text-sm font-semibold text-[#111827] flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-[#2563EB]" />
-                    {st.name}
-                  </div>
-                  <div className="text-xs text-[#64748B] mt-1">
-                    В работе {st.active} · В резерве {st.reserve} · В ремонте {st.repair}
+              {isEditing && locMeta ? (
+                <div className="space-y-2.5">
+                  <input
+                    value={locForm.name}
+                    onChange={(e) => setLocForm((p) => ({ ...p, name: e.target.value }))}
+                    className="w-full px-3 py-1.5 text-sm border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    placeholder="Название филиала"
+                  />
+                  <input
+                    value={locForm.address}
+                    onChange={(e) => setLocForm((p) => ({ ...p, address: e.target.value }))}
+                    className="w-full px-3 py-1.5 text-sm border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    placeholder="Адрес или кабинет"
+                  />
+                  <input
+                    value={locForm.description}
+                    onChange={(e) => setLocForm((p) => ({ ...p, description: e.target.value }))}
+                    className="w-full px-3 py-1.5 text-sm border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    placeholder="Заметка для координаторов"
+                  />
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void saveEditLocation(locMeta)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2563EB] text-white text-xs font-medium rounded-lg hover:bg-[#1D4ED8]"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Сохранить
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingLocId(null)}
+                      className="px-3 py-1.5 text-xs font-medium text-[#64748B] hover:text-[#111827]"
+                    >
+                      Отмена
+                    </button>
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-2xl font-mono font-semibold text-[#111827] tabular-nums leading-none">
-                    {st.total}
-                  </div>
-                  <div className="text-[11px] text-[#64748B] mt-1">всего</div>
-                </div>
-              </div>
+              ) : (
+                <>
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onLocFilterChange(isSelected ? 'all' : st.key)}
+                      className="text-left min-w-0 flex-1"
+                    >
+                      <div className="text-sm font-semibold text-[#111827] flex items-center gap-2">
+                        <MapPin className="w-4 h-4 text-[#2563EB] shrink-0" />
+                        <span>{st.name}</span>
+                        {isSelected && (
+                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-blue-50 text-[#2563EB]">
+                            выбран
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[#64748B] mt-1 truncate">
+                        {locMeta?.address || 'Адрес не указан'}
+                        {locMeta?.description ? ` · ${locMeta.description}` : ''}
+                      </div>
+                      <div className="text-[11px] text-[#64748B] mt-1">
+                        В работе {st.active} · В резерве {st.reserve} · В ремонте {st.repair}
+                      </div>
+                    </button>
 
-              <div className="mt-4 pt-3.5 border-t border-[#F1F5F9] flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-3 font-medium">
-                  <span className="text-[#16A34A] tabular-nums">Готовы {st.ready}</span>
-                  <span className="text-[#D97706] tabular-nums">Внимание {st.attention}</span>
-                  <span className="text-[#DC2626] tabular-nums">Ремонт {st.broken}</span>
-                </div>
-                <div className="text-[#64748B] tabular-nums">
-                  Сильные {st.strong} · Средние {st.medium} · Слабые {st.weak}
-                </div>
-              </div>
-            </button>
+                    <div className="flex items-start gap-2 shrink-0">
+                      <div className="text-right">
+                        <div className="text-2xl font-mono font-semibold text-[#111827] tabular-nums leading-none">
+                          {st.total}
+                        </div>
+                        <div className="text-[11px] text-[#64748B] mt-1">всего</div>
+                      </div>
+                      {locMeta && (
+                        <button
+                          type="button"
+                          onClick={() => startEditLocation(locMeta)}
+                          className="p-1.5 text-[#64748B] hover:text-[#111827] hover:bg-[#F3F4F6] rounded-lg transition-colors"
+                          title="Редактировать адрес и заметку филиала"
+                          aria-label={`Редактировать ${st.name}`}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-3.5 pt-3 border-t border-[#F1F5F9] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-3 font-medium">
+                      <span className="text-[#16A34A] tabular-nums">Готовы {st.ready}</span>
+                      <span className="text-[#D97706] tabular-nums">Внимание {st.attention}</span>
+                      <span className="text-[#DC2626] tabular-nums">Ремонт {st.broken}</span>
+                    </div>
+                    <div className="text-[#64748B] tabular-nums">
+                      Сильные {st.strong} · Средние {st.medium} · Слабые {st.weak}
+                    </div>
+                  </div>
+
+                  {isSelected && branchProblems.length > 0 && (
+                    <div className="mt-3 pt-2.5 border-t border-[#F1F5F9] space-y-1.5">
+                      <div className="text-[11px] font-medium text-[#64748B]">
+                        Требуют внимания ({branchProblems.length}):
+                      </div>
+                      <div className="space-y-1 max-h-32 overflow-y-auto pr-1">
+                        {branchProblems.map((lap) => (
+                          <div key={lap.id} className="flex items-center justify-between gap-2 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => onOpenLaptop(lap.id)}
+                              className="font-mono font-semibold text-[#111827] hover:text-[#2563EB] truncate"
+                            >
+                              {lap.code}{' '}
+                              <span
+                                className={`font-sans font-normal ${
+                                  lap.healthStatus === 'red' ? 'text-[#DC2626]' : 'text-[#D97706]'
+                                }`}
+                              >
+                                · {HEALTH_LABELS[lap.healthStatus]}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onSaveLaptop(lap.id, { locationKey: otherLoc })}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] text-[#475569] hover:text-[#111827] bg-[#F8FAFC] hover:bg-[#E5E7EB] rounded-md shrink-0"
+                              title={`Перенести на ${LOCATION_LABELS[otherLoc]}`}
+                            >
+                              <ArrowLeftRight className="w-3 h-3" />
+                              На {LOCATION_LABELS[otherLoc]}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           );
         })}
       </div>
@@ -593,9 +804,21 @@ export function LaptopsCatalogView({
                         </span>
                       </div>
 
-                      <div className="text-xs text-[#64748B] mt-1 truncate">
-                        {LOCATION_LABELS[lap.locationKey]} · {USAGE_STATUS_LABELS[lap.usageStatus]} ·{' '}
-                        {POWER_TIER_LABELS[lap.powerTier]} · ОЗУ {lap.ramGb || '—'} ГБ
+                      <div className="text-xs text-[#64748B] mt-1 truncate flex items-center gap-1.5 flex-wrap">
+                        <span>{LOCATION_LABELS[lap.locationKey]} · {USAGE_STATUS_LABELS[lap.usageStatus]}</span>
+                        {(() => {
+                          const p = getLaptopPowerScore(lap);
+                          const t = getPowerScoreTone(p.total);
+                          return (
+                            <span
+                              title={`CPU ${p.cpuScore}/40 · GPU ${p.gpuScore}/35 · ОЗУ ${p.ramScore}/25`}
+                              className={`font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded border tabular-nums ${t.bg} ${t.text}`}
+                            >
+                              {p.total}/100
+                            </span>
+                          );
+                        })()}
+                        <span>· ОЗУ {lap.ramGb || '—'} ГБ</span>
                       </div>
 
                       <div className="text-[15px] font-semibold text-[#111827] mt-2 truncate">
@@ -788,8 +1011,22 @@ export function LaptopsCatalogView({
                           <option value="red">Нужен ремонт</option>
                         </select>
                       </td>
-                      <td className="py-3 px-3 text-xs text-[#475569] whitespace-nowrap">
-                        {POWER_TIER_LABELS[lap.powerTier]}
+                      <td className="py-3 px-3 text-xs whitespace-nowrap">
+                        {(() => {
+                          const p = getLaptopPowerScore(lap);
+                          const t = getPowerScoreTone(p.total);
+                          return (
+                            <span
+                              title={`CPU ${p.cpuScore}/40 · GPU ${p.gpuScore}/35 · ОЗУ ${p.ramScore}/25`}
+                              className={`inline-flex items-center gap-1 font-mono font-semibold px-2 py-0.5 rounded-md border tabular-nums ${t.bg} ${t.text}`}
+                            >
+                              {p.total}
+                              <span className="font-sans font-normal text-[10px] opacity-80">
+                                {POWER_TIER_LABELS[lap.powerTier]}
+                              </span>
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-3 min-w-[200px]">
                         <div className="text-[#111827] truncate max-w-xs">{lap.model || '—'}</div>
@@ -911,6 +1148,8 @@ export function LaptopsCatalogView({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

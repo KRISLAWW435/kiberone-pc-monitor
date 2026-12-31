@@ -219,6 +219,35 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
+    function isValidSoftwareProfile(d) {
+      return d.keys().hasAll([
+          'ownerId', 'name', 'category', 'minRamGb', 'recRamGb', 'minSsdFreeGb',
+          'needsDedicatedGpu', 'recommendsDedicatedGpu', 'cpuTierNeeded',
+          'isBrowserBased', 'summary', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'ownerId', 'name', 'category', 'minRamGb', 'recRamGb', 'minSsdFreeGb',
+          'needsDedicatedGpu', 'recommendsDedicatedGpu', 'cpuTierNeeded',
+          'isBrowserBased', 'summary', 'cpuRequirementText', 'gpuRequirementText',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.ownerId)
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
+        && (d.category == 'program' || d.category == 'website' || d.category == 'game_engine')
+        && d.minRamGb is int && d.minRamGb >= 1 && d.minRamGb <= 128
+        && d.recRamGb is int && d.recRamGb >= 1 && d.recRamGb <= 256
+        && d.minSsdFreeGb is int && d.minSsdFreeGb >= 0 && d.minSsdFreeGb <= 1000
+        && d.needsDedicatedGpu is bool
+        && d.recommendsDedicatedGpu is bool
+        && (d.cpuTierNeeded == 'basic' || d.cpuTierNeeded == 'mid' || d.cpuTierNeeded == 'high')
+        && d.isBrowserBased is bool
+        && isShortString(d.summary, 400)
+        && (!('cpuRequirementText' in d) || isShortString(d.cpuRequirementText, 160))
+        && (!('gpuRequirementText' in d) || isShortString(d.gpuRequirementText, 160))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
     // ---- Collections ----
     match /admins/{adminUid} {
       allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
@@ -382,6 +411,31 @@ service cloud.firestore {
           'batteryWarnPct', 'diskWarnGb', 'whitelistApps', 'launcher', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(settingsId);
+    }
+
+    match /software_profiles/{profileId} {
+      allow get: if isSignedIn() && isValidId(profileId) && (resource == null || isOwnerOrAdmin(existing().ownerId));
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(profileId)
+        && isValidSoftwareProfile(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(profileId)
+        && isValidSoftwareProfile(incoming())
+        && isOwnerOrAdmin(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'minRamGb', 'recRamGb', 'minSsdFreeGb',
+          'needsDedicatedGpu', 'recommendsDedicatedGpu', 'cpuTierNeeded',
+          'isBrowserBased', 'summary', 'cpuRequirementText', 'gpuRequirementText',
+          'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(profileId) && isOwnerOrAdmin(existing().ownerId);
     }
   }
 }

@@ -1,3 +1,4 @@
+import { computePowerScore } from './powerAndSoftware';
 import {
   type ChassisType,
   type CommandType,
@@ -350,18 +351,7 @@ export function parseDiagnosticText(
 }
 
 export function computePowerTier(ramGb: number, gpu: string, cpu: string): PowerTier {
-  const gpuLower = gpu.toLowerCase();
-  const cpuLower = cpu.toLowerCase();
-  const hasDedicatedGpu = /rtx|gtx|radeon rx|quadro|arc a\d|mx\d{3}/.test(gpuLower);
-  const strongCpu = /i7|i9|ryzen 7|ryzen 9|core ultra|i5-1[12345]\d{2}|ryzen 5 [5678]/.test(cpuLower);
-
-  if ((ramGb >= 16 && (hasDedicatedGpu || strongCpu)) || hasDedicatedGpu && ramGb >= 12) {
-    return 'strong';
-  }
-  if (ramGb >= 8) {
-    return 'medium';
-  }
-  return 'weak';
+  return computePowerScore(ramGb, gpu, cpu).tier;
 }
 
 export function computeCompatibility(ramGb: number, gpu: string, cpu: string, ssdFreeGb: number): Record<string, ProgramFit> {

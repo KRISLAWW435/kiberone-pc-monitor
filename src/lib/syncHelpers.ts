@@ -15,9 +15,9 @@ export type NavSection =
   | 'laptops'
   | 'monitoring'
   | 'launcher'
-  | 'locations'
   | 'agent'
   | 'activity'
+  | 'my_pc'
   | 'trash';
 
 export type SortOption =

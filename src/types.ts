@@ -452,3 +452,38 @@ export const KIBERONE_PROGRAMS: Array<{ key: string; name: string; note: string 
   { key: 'Blender', name: 'Blender 3D', note: '3D-моделирование и анимация' },
   { key: 'Unity', name: 'Unity', note: 'Профессиональный 2D/3D движок' },
 ];
+
+export type PersonalDeviceOwnerRole = 'mine' | 'manager' | 'staff';
+export type PersonalDeviceType = 'desktop' | 'laptop';
+export type PersonalDeviceStatus = 'reserve' | 'active';
+
+export interface PersonalDeviceRecord {
+  id: string;
+  name: string;
+  ownerRole: PersonalDeviceOwnerRole;
+  deviceType: PersonalDeviceType;
+  status: PersonalDeviceStatus;
+  computerName?: string;
+  model: string;
+  os: string;
+  cpu: string;
+  gpu: string;
+  ramGb: number;
+  ssdTotalGb: number;
+  ssdFreeGb: number;
+  ssdHealth: string;
+  startupCount: number;
+  defenderEnabled: boolean | null;
+  defenderAgeDays: number | null;
+  criticalErrorsCount: number;
+  criticalErrorsSummary?: string;
+  startupNames?: string[];
+  errorHighlights?: string[];
+  batteryPresent: boolean;
+  batteryWearPct?: number;
+  batteryRuntimeMin?: number;
+  batteryDead?: boolean;
+  notes?: string;
+  updatedAtIso: string;
+}
+
