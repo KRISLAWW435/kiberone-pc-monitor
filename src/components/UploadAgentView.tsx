@@ -39,7 +39,7 @@ import {
   buildFolderAgentPs1,
   downloadTextFile,
 } from '../lib/psScripts';
-import { supportsDirectoryPicker } from '../lib/storage';
+import { isMobileDevice, supportsDirectoryPicker } from '../lib/storage';
 import { HoverTooltip } from './HoverTooltip';
 
 interface UploadAgentViewProps {
@@ -124,6 +124,7 @@ export function UploadAgentView({
   const [includeGoogleRemote, setIncludeGoogleRemote] = useState(false);
   const [includeScreenMonitor, setIncludeScreenMonitor] = useState(false);
   const canPickFolder = supportsDirectoryPicker();
+  const isMobile = isMobileDevice();
 
   const [whitelistInput, setWhitelistInput] = useState('');
 
@@ -306,12 +307,14 @@ export function UploadAgentView({
         </div>
 
         <div className="hidden md:flex items-center gap-3 px-2 text-xs text-[#64748B]">
-          <span>
-            Папка:{' '}
-            <strong className="text-[#111827] font-medium">
-              {connectedFolderName || 'не подключена'}
-            </strong>
-          </span>
+          {(canPickFolder || connectedFolderName) && (
+            <span>
+              Папка:{' '}
+              <strong className="text-[#111827] font-medium">
+                {connectedFolderName || 'не подключена'}
+              </strong>
+            </span>
+          )}
           {pendingCommandsCount > 0 && (
             <span className="text-[#2563EB] font-medium">
               В очереди команд: {pendingCommandsCount}
@@ -402,7 +405,7 @@ export function UploadAgentView({
                       </button>
                     </HoverTooltip>
                   </>
-                ) : (
+                ) : canPickFolder ? (
                   <HoverTooltip
                     title="Подключить общую папку"
                     description="Выберите на компьютере папку KIBERone_Sync из Google Диска или Яндекс.Диска для автоматического приёма отчётов."
@@ -410,55 +413,63 @@ export function UploadAgentView({
                     <button
                       type="button"
                       onClick={onConnectFolder}
-                      disabled={!canPickFolder || syncingAgent}
+                      disabled={syncingAgent}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] disabled:opacity-50 whitespace-nowrap"
                     >
                       <FolderOpen className="w-3.5 h-3.5" />
                       Подключить папку
                     </button>
                   </HoverTooltip>
+                ) : (
+                  <span className="inline-flex items-center px-3 py-1.5 text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded-lg">
+                    {isMobile ? 'Доступно на компьютере' : 'Нужен Chrome или Edge'}
+                  </span>
                 )}
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2.5 border-t border-[#F1F5F9] sm:pl-9">
-              <span className="text-xs text-[#64748B] whitespace-nowrap shrink-0">Путь для агента:</span>
-              <input
-                value={syncFolderPath}
-                onChange={(e) => onChangeSyncFolderPath(e.target.value)}
-                placeholder="G:\Мой диск\KIBERone_Sync"
-                className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
-              />
-              <div className="flex items-center gap-1.5 shrink-0">
-                <HoverTooltip
-                  title="Путь Google Диска"
-                  description="Подставляет стандартный путь «G:\\Мой диск\\KIBERone_Sync», который запишется в скачиваемый агент."
-                >
-                  <button
-                    type="button"
-                    onClick={() => onChangeSyncFolderPath('G:\\Мой диск\\KIBERone_Sync')}
-                    className="px-2.5 py-1.5 text-xs font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg whitespace-nowrap"
+            {!isMobile && (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2.5 border-t border-[#F1F5F9] sm:pl-9">
+                <span className="text-xs text-[#64748B] whitespace-nowrap shrink-0">Путь для агента:</span>
+                <input
+                  value={syncFolderPath}
+                  onChange={(e) => onChangeSyncFolderPath(e.target.value)}
+                  placeholder="G:\Мой диск\KIBERone_Sync"
+                  className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono text-[#111827] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <HoverTooltip
+                    title="Путь Google Диска"
+                    description="Подставляет стандартный путь «G:\\Мой диск\\KIBERone_Sync», который запишется в скачиваемый агент."
                   >
-                    Google Диск
-                  </button>
-                </HoverTooltip>
-                <HoverTooltip
-                  title="Путь Яндекс.Диска"
-                  description="Подставляет стандартный путь к папке KIBERone_Sync внутри папки Яндекс.Диска на детских ноутбуках."
-                >
-                  <button
-                    type="button"
-                    onClick={() => onChangeSyncFolderPath('$env:USERPROFILE\\YandexDisk\\KIBERone_Sync')}
-                    className="px-2.5 py-1.5 text-xs font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg whitespace-nowrap"
+                    <button
+                      type="button"
+                      onClick={() => onChangeSyncFolderPath('G:\\Мой диск\\KIBERone_Sync')}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg whitespace-nowrap"
+                    >
+                      Google Диск
+                    </button>
+                  </HoverTooltip>
+                  <HoverTooltip
+                    title="Путь Яндекс.Диска"
+                    description="Подставляет стандартный путь к папке KIBERone_Sync внутри папки Яндекс.Диска на детских ноутбуках."
                   >
-                    Яндекс.Диск
-                  </button>
-                </HoverTooltip>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSyncFolderPath('$env:USERPROFILE\\YandexDisk\\KIBERone_Sync')}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#111827] rounded-lg whitespace-nowrap"
+                    >
+                      Яндекс.Диск
+                    </button>
+                  </HoverTooltip>
+                </div>
               </div>
-            </div>
+            )}
             {!canPickFolder && (
-              <p className="text-xs text-[#D97706] sm:pl-9">
-                Для автосинхронизации папки нужен Chrome или Edge. В других браузерах используйте Шаг 3 ниже.
+              <p className="text-xs text-[#64748B] sm:pl-9">
+                {isMobile
+                  ? 'Локальную папку Google Диска можно подключить только с компьютера в Chrome или Edge. На телефоне данные приходят через облачный аккаунт.'
+                  : 'Для автосинхронизации локальной папки нужен Chrome или Edge. В Safari и Firefox доступна ручная загрузка файлов ниже и облачная синхронизация.'}
               </p>
             )}
           </div>
@@ -475,42 +486,48 @@ export function UploadAgentView({
                     </span>
                     <h3 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
                       <Terminal className="w-4 h-4 text-[#2563EB]" />
-                      Скачайте и запустите агент
+                      {isMobile ? 'Агент для ноутбуков Windows' : 'Скачайте и запустите агент'}
                     </h3>
                   </div>
-                  <div className="inline-flex items-center p-0.5 bg-[#F3F4F6] rounded-lg">
-                    <HoverTooltip
-                      title="Постоянный фоновый агент"
-                      description="Ставится на школьный ноутбук один раз. Сам шлёт отчёты при старте Windows, следит за программами и выполняет команды с сайта."
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setScriptMode('agent')}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                          scriptMode === 'agent' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#64748B]'
-                        }`}
+                  {!isMobile && (
+                    <div className="inline-flex items-center p-0.5 bg-[#F3F4F6] rounded-lg">
+                      <HoverTooltip
+                        title="Постоянный фоновый агент"
+                        description="Ставится на школьный ноутбук один раз. Сам шлёт отчёты при старте Windows, следит за программами и выполняет команды с сайта."
                       >
-                        Фоновый агент
-                      </button>
-                    </HoverTooltip>
-                    <HoverTooltip
-                      title="Разовая проверка (без установки)"
-                      description="Для ноутбука без Google Диска и агента. Создаёт файлы на Рабочем столе, чтобы перетащить их на сайт вручную."
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setScriptMode('once')}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                          scriptMode === 'once' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#64748B]'
-                        }`}
+                        <button
+                          type="button"
+                          onClick={() => setScriptMode('agent')}
+                          className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                            scriptMode === 'agent' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#64748B]'
+                          }`}
+                        >
+                          Фоновый агент
+                        </button>
+                      </HoverTooltip>
+                      <HoverTooltip
+                        title="Разовая проверка (без установки)"
+                        description="Для ноутбука без Google Диска и агента. Создаёт файлы на Рабочем столе, чтобы перетащить их на сайт вручную."
                       >
-                        Разовая проверка
-                      </button>
-                    </HoverTooltip>
-                  </div>
+                        <button
+                          type="button"
+                          onClick={() => setScriptMode('once')}
+                          className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                            scriptMode === 'once' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#64748B]'
+                          }`}
+                        >
+                          Разовая проверка
+                        </button>
+                      </HoverTooltip>
+                    </div>
+                  )}
                 </div>
 
-                {scriptMode === 'agent' ? (
+                {isMobile ? (
+                  <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] text-xs text-[#475569] leading-relaxed">
+                    Скачивание и установка скриптов Windows (<span className="font-mono">.ps1</span>) доступны с компьютера. На телефоне можно загрузить готовый файл отчёта в блоке Шага 3 или управлять очередью команд ниже.
+                  </div>
+                ) : scriptMode === 'agent' ? (
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <p className="text-xs text-[#64748B] leading-relaxed">

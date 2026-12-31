@@ -93,19 +93,9 @@ export function loadLocalState(): PersistedState {
           ? parsed.customSoftwareProfiles.slice(0, 40)
           : [],
         personalDevices: Array.isArray(parsed.personalDevices)
-          ? parsed.personalDevices.slice(0, 20).map((d) =>
-              d &&
-              d.id === 'personal_my_desktop' &&
-              d.startupCount === 17 &&
-              (!d.startupNames || d.startupNames.length === 0)
-                ? {
-                    ...d,
-                    startupCount: 9,
-                    criticalErrorsSummary:
-                      'В основном сетевые сообщения (VPN / локальная сеть) и 1 сбой обновления',
-                  }
-                : d,
-            )
+          ? parsed.personalDevices
+              .filter((d) => Boolean(d) && d.id !== 'personal_my_desktop')
+              .slice(0, 20)
           : undefined,
       };
     }
@@ -238,8 +228,17 @@ export async function ensureFolderPermission(
   }
 }
 
+export function isMobileDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua)) {
+    return true;
+  }
+  return window.matchMedia?.('(max-width: 767px) and (pointer: coarse)').matches ?? false;
+}
+
 export function supportsDirectoryPicker(): boolean {
-  return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
+  return typeof window !== 'undefined' && 'showDirectoryPicker' in window && !isMobileDevice();
 }
 
 export async function pickSyncFolder(): Promise<FolderHandleLike> {

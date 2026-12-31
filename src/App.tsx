@@ -47,6 +47,7 @@ import { getLaptopPowerScore } from './lib/powerAndSoftware';
 import { createDefaultPersonalDevices } from './lib/personalDevices';
 import {
   createDefaultLocations,
+  isMobileDevice,
   loadLocalState,
   saveLocalState,
   supportsDirectoryPicker,
@@ -899,6 +900,83 @@ function DashboardApp() {
     touchUpdatedAt();
   };
 
+  const handleImportPersonalDevices = (incoming: PersonalDeviceRecord[]): number => {
+    if (!Array.isArray(incoming) || incoming.length === 0) return 0;
+    const normalized: PersonalDeviceRecord[] = incoming
+      .filter((item) => item && typeof item === 'object')
+      .slice(0, 50)
+      .map((raw, idx) => ({
+        id:
+          typeof raw.id === 'string' && raw.id.trim()
+            ? raw.id.trim().slice(0, 80)
+            : `personal_imp_${Date.now().toString(36)}_${idx}`,
+        name: String(raw.name || raw.computerName || `Устройство ${idx + 1}`).slice(0, 100),
+        ownerRole:
+          raw.ownerRole === 'mine' || raw.ownerRole === 'manager' || raw.ownerRole === 'staff'
+            ? raw.ownerRole
+            : 'mine',
+        deviceType: raw.deviceType === 'laptop' ? 'laptop' : 'desktop',
+        status: raw.status === 'active' ? 'active' : 'reserve',
+        computerName: raw.computerName ? String(raw.computerName).slice(0, 80) : '',
+        model: raw.model ? String(raw.model).slice(0, 140) : '',
+        os: raw.os ? String(raw.os).slice(0, 140) : '',
+        cpu: String(raw.cpu || '').slice(0, 160),
+        gpu: String(raw.gpu || '').slice(0, 180),
+        ramGb: Math.max(0, Number(raw.ramGb) || 0),
+        ssdTotalGb: Math.max(0, Number(raw.ssdTotalGb) || 0),
+        ssdFreeGb: Math.max(0, Number(raw.ssdFreeGb) || 0),
+        ssdHealth: String(raw.ssdHealth || 'Healthy').slice(0, 60),
+        startupCount: Math.max(0, Math.round(Number(raw.startupCount) || 0)),
+        startupNames: Array.isArray(raw.startupNames)
+          ? raw.startupNames.slice(0, 30).map((s) => String(s).slice(0, 100))
+          : undefined,
+        defenderEnabled:
+          typeof raw.defenderEnabled === 'boolean' ? raw.defenderEnabled : null,
+        defenderAgeDays:
+          typeof raw.defenderAgeDays === 'number' ? raw.defenderAgeDays : null,
+        criticalErrorsCount: Math.max(0, Math.round(Number(raw.criticalErrorsCount) || 0)),
+        criticalErrorsSummary: raw.criticalErrorsSummary
+          ? String(raw.criticalErrorsSummary).slice(0, 300)
+          : undefined,
+        errorHighlights: Array.isArray(raw.errorHighlights)
+          ? raw.errorHighlights.slice(0, 20).map((s) => String(s).slice(0, 240))
+          : undefined,
+        batteryPresent: Boolean(raw.batteryPresent ?? raw.deviceType === 'laptop'),
+        batteryWearPct:
+          typeof raw.batteryWearPct === 'number' ? raw.batteryWearPct : undefined,
+        batteryRuntimeMin:
+          typeof raw.batteryRuntimeMin === 'number' ? raw.batteryRuntimeMin : undefined,
+        batteryDead: typeof raw.batteryDead === 'boolean' ? raw.batteryDead : undefined,
+        notes: raw.notes ? String(raw.notes).slice(0, 500) : '',
+        updatedAtIso:
+          typeof raw.updatedAtIso === 'string' && raw.updatedAtIso
+            ? raw.updatedAtIso.slice(0, 40)
+            : new Date().toISOString(),
+      }));
+
+    if (normalized.length === 0) return 0;
+
+    setPersonalDevices((prev) => {
+      const next = [...prev];
+      for (const item of normalized) {
+        const hostUpper = (item.computerName || '').trim().toUpperCase();
+        const matchIdx = next.findIndex(
+          (d) =>
+            d.id === item.id ||
+            (hostUpper && (d.computerName || '').trim().toUpperCase() === hostUpper),
+        );
+        if (matchIdx >= 0) {
+          next[matchIdx] = { ...item, id: next[matchIdx].id };
+        } else {
+          next.push(item);
+        }
+      }
+      return next;
+    });
+    touchUpdatedAt();
+    return normalized.length;
+  };
+
   const handleSaveLaptop = async (laptopId: string, patch: Partial<LaptopRecord>) => {
     let updatedTarget: LaptopRecord | null = null;
     setLaptops((prev) =>
@@ -1721,6 +1799,9 @@ function DashboardApp() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileMenuOpen]);
 
+  const isMobile = isMobileDevice();
+  const canConnectFolder = supportsDirectoryPicker();
+
   const navItems: NavItemConfig[] = [
     {
       id: 'laptops',
@@ -1735,12 +1816,16 @@ function DashboardApp() {
       badge: onlineMonitoringCount || undefined,
       hint: 'Показывает, какие ноутбуки сейчас в сети, какая программа или сайт открыты у ученика и снимки экранов.',
     },
-    {
-      id: 'launcher',
-      label: 'Лаунчер',
-      icon: Lock,
-      hint: 'Лёгкий лаунчер урока: выбор разрешённых программ, папок и сайтов (с замочком по PIN-коду или режимом «Чистый стол») для всех браузеров сразу.',
-    },
+    ...(!isMobile
+      ? [
+          {
+            id: 'launcher' as NavSection,
+            label: 'Лаунчер',
+            icon: Lock,
+            hint: 'Лёгкий лаунчер урока: выбор разрешённых программ, папок и сайтов (с замочком по PIN-коду или режимом «Чистый стол») для всех браузеров сразу.',
+          },
+        ]
+      : []),
     {
       id: 'agent',
       label: 'Агент и отчёты',
@@ -1806,6 +1891,7 @@ function DashboardApp() {
         lastSyncAtIso={lastSyncAtIso}
         syncingAgent={syncingAgent}
         isSignedIn={Boolean(authUser)}
+        canConnectFolder={canConnectFolder}
         onSyncFolder={() => {
           void syncFolder();
         }}
@@ -2162,6 +2248,7 @@ function DashboardApp() {
               devices={personalDevices}
               schoolLaptops={activeLaptops}
               onSaveDevice={handleSavePersonalDevice}
+              onImportDevices={handleImportPersonalDevices}
               onDeleteDevice={handleDeletePersonalDevice}
               onNotify={notify}
             />

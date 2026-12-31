@@ -45,6 +45,7 @@ import {
   computePinHashHex,
   downloadTextFile,
 } from '../lib/psScripts';
+import { isMobileDevice } from '../lib/storage';
 import { HoverTooltip } from './HoverTooltip';
 import { LauncherFullscreenPreview } from './LauncherFullscreenPreview';
 import { AnimatedDesktopCursor, CursorGlyph } from './AnimatedCursorOverlay';
@@ -1149,71 +1150,81 @@ export function LauncherView({
                 </button>
               </HoverTooltip>
             )}
-            <HoverTooltip
-              title="Скачать приложение лаунчера (всё внутри)"
-              description="Включает заставки KIBERone (офлайн), извлечение реальных иконок Windows, окно быстрой настройки для наставника и автосоздание ярлыков приложения (.exe)."
-            >
-              <button
-                type="button"
-                onClick={handleDownloadLauncher}
-                disabled={downloadingApp}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-xl disabled:opacity-60 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                {downloadingApp ? 'Собираю...' : 'Скачать приложение (.ps1)'}
-              </button>
-            </HoverTooltip>
-            <HoverTooltip
-              title="Экстренный сброс браузеров"
-              description="Если нужно быстро вернуть обычный доступ ко всем сайтам во всех браузерах — скачайте и запустите этот файл от администратора."
-            >
-              <button
-                type="button"
-                onClick={handleDownloadReset}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-[#E5E7EB] hover:bg-[#F3F4F6] text-[#111827] rounded-xl whitespace-nowrap"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-[#64748B]" />
-                Сброс браузеров
-              </button>
-            </HoverTooltip>
+            {!isMobileDevice() && (
+              <>
+                <HoverTooltip
+                  title="Скачать приложение лаунчера (всё внутри)"
+                  description="Включает заставки KIBERone (офлайн), извлечение реальных иконок Windows, окно быстрой настройки для наставника и автосоздание ярлыков приложения (.exe)."
+                >
+                  <button
+                    type="button"
+                    onClick={handleDownloadLauncher}
+                    disabled={downloadingApp}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-xl disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {downloadingApp ? 'Собираю...' : 'Скачать приложение (.ps1)'}
+                  </button>
+                </HoverTooltip>
+                <HoverTooltip
+                  title="Экстренный сброс браузеров"
+                  description="Если нужно быстро вернуть обычный доступ ко всем сайтам во всех браузерах — скачайте и запустите этот файл от администратора."
+                >
+                  <button
+                    type="button"
+                    onClick={handleDownloadReset}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-[#E5E7EB] hover:bg-[#F3F4F6] text-[#111827] rounded-xl whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[#64748B]" />
+                    Сброс браузеров
+                  </button>
+                </HoverTooltip>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-3 border-t border-[#F1F5F9]">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-[#64748B]">
-              <span>Команда запуска лаунчера (PowerShell от администратора):</span>
-              <button
-                type="button"
-                onClick={() => copyText('run', runCmd)}
-                className="inline-flex items-center gap-1 text-[#2563EB] hover:underline"
-              >
-                {copiedId === 'run' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                {copiedId === 'run' ? 'Скопировано' : 'Копировать'}
-              </button>
-            </div>
-            <div className="px-3 py-2 rounded-lg bg-[#111827] text-slate-100 font-mono text-[11px] overflow-x-auto whitespace-nowrap">
-              {runCmd}
-            </div>
+        {isMobileDevice() ? (
+          <div className="pt-3 border-t border-[#F1F5F9] text-xs text-[#64748B]">
+            Скачивание и запуск файла <span className="font-mono">KIBERone-Launcher.ps1</span> доступны на компьютере с Windows.
           </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-3 border-t border-[#F1F5F9]">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                <span>Команда запуска лаунчера (PowerShell от администратора):</span>
+                <button
+                  type="button"
+                  onClick={() => copyText('run', runCmd)}
+                  className="inline-flex items-center gap-1 text-[#2563EB] hover:underline"
+                >
+                  {copiedId === 'run' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedId === 'run' ? 'Скопировано' : 'Копировать'}
+                </button>
+              </div>
+              <div className="px-3 py-2 rounded-lg bg-[#111827] text-slate-100 font-mono text-[11px] overflow-x-auto whitespace-nowrap">
+                {runCmd}
+              </div>
+            </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-[#64748B]">
-              <span>Команда снятия ограничений со всех браузеров:</span>
-              <button
-                type="button"
-                onClick={() => copyText('reset', resetCmd)}
-                className="inline-flex items-center gap-1 text-[#2563EB] hover:underline"
-              >
-                {copiedId === 'reset' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                {copiedId === 'reset' ? 'Скопировано' : 'Копировать'}
-              </button>
-            </div>
-            <div className="px-3 py-2 rounded-lg bg-[#111827] text-slate-100 font-mono text-[11px] overflow-x-auto whitespace-nowrap">
-              {resetCmd}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                <span>Команда снятия ограничений со всех браузеров:</span>
+                <button
+                  type="button"
+                  onClick={() => copyText('reset', resetCmd)}
+                  className="inline-flex items-center gap-1 text-[#2563EB] hover:underline"
+                >
+                  {copiedId === 'reset' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedId === 'reset' ? 'Скопировано' : 'Копировать'}
+                </button>
+              </div>
+              <div className="px-3 py-2 rounded-lg bg-[#111827] text-slate-100 font-mono text-[11px] overflow-x-auto whitespace-nowrap">
+                {resetCmd}
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

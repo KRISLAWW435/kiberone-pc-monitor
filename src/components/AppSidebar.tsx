@@ -24,6 +24,7 @@ interface AppSidebarProps {
   lastSyncAtIso: string;
   syncingAgent: boolean;
   isSignedIn: boolean;
+  canConnectFolder?: boolean;
   onSyncFolder: () => void;
   onConnectFolder: () => void;
 }
@@ -42,6 +43,7 @@ export function AppSidebar({
   lastSyncAtIso,
   syncingAgent,
   isSignedIn,
+  canConnectFolder = true,
   onSyncFolder,
   onConnectFolder,
 }: AppSidebarProps) {
@@ -115,43 +117,49 @@ export function AppSidebar({
                   ? `Обновлено ${new Date(lastSyncAtIso).toLocaleTimeString('ru-RU')}`
                   : connectedFolderName
                     ? 'Папка подключена'
-                    : 'Google Диск не подключён'}
+                    : canConnectFolder
+                      ? 'Google Диск не подключён'
+                      : isSignedIn
+                        ? 'Облачный режим (Chrome/Edge для папки)'
+                        : 'Папка доступна в Chrome/Edge'}
             </div>
           </div>
-          <HoverTooltip
-            title={connectedFolderName ? 'Синхронизация с общей папкой' : 'Подключение папки'}
-            description={
-              connectedFolderName
-                ? 'Проверяет папку KIBERone_Sync прямо сейчас. Обычно сайт сам обновляет её каждые 45 секунд.'
-                : 'Укажите папку Google Диска или Яндекс.Диска, чтобы отчёты и активность приходили автоматически.'
-            }
-            placement="right"
-            className="block w-full"
-          >
-            <button
-              type="button"
-              onClick={connectedFolderName ? onSyncFolder : onConnectFolder}
-              disabled={syncingAgent}
-              className={`w-full px-3 py-1.5 text-xs font-medium rounded-lg flex items-center gap-2 transition-colors disabled:opacity-60 ${
-                connectedFolderName && folderPermissionNeeded
-                  ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
-                  : 'text-[#111827] bg-[#F3F4F6] hover:bg-[#E5E7EB]'
-              }`}
+          {(connectedFolderName || canConnectFolder) && (
+            <HoverTooltip
+              title={connectedFolderName ? 'Синхронизация с общей папкой' : 'Подключение папки'}
+              description={
+                connectedFolderName
+                  ? 'Проверяет папку KIBERone_Sync прямо сейчас. Обычно сайт сам обновляет её каждые 45 секунд.'
+                  : 'Укажите папку Google Диска или Яндекс.Диска, чтобы отчёты и активность приходили автоматически.'
+              }
+              placement="right"
+              className="block w-full"
             >
-              {connectedFolderName ? (
-                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncingAgent ? 'animate-spin' : ''}`} />
-              ) : (
-                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="truncate">
-                {connectedFolderName
-                  ? folderPermissionNeeded
-                    ? 'Подтвердить доступ'
-                    : 'Синхронизировать'
-                  : 'Подключить папку'}
-              </span>
-            </button>
-          </HoverTooltip>
+              <button
+                type="button"
+                onClick={connectedFolderName ? onSyncFolder : onConnectFolder}
+                disabled={syncingAgent}
+                className={`w-full px-3 py-1.5 text-xs font-medium rounded-lg flex items-center gap-2 transition-colors disabled:opacity-60 ${
+                  connectedFolderName && folderPermissionNeeded
+                    ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                    : 'text-[#111827] bg-[#F3F4F6] hover:bg-[#E5E7EB]'
+                }`}
+              >
+                {connectedFolderName ? (
+                  <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncingAgent ? 'animate-spin' : ''}`} />
+                ) : (
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="truncate">
+                  {connectedFolderName
+                    ? folderPermissionNeeded
+                      ? 'Подтвердить доступ'
+                      : 'Синхронизировать'
+                    : 'Подключить папку'}
+                </span>
+              </button>
+            </HoverTooltip>
+          )}
         </div>
       </aside>
 

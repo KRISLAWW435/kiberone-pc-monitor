@@ -7,7 +7,6 @@ import {
   ClipboardList,
   Download,
   HardDrive,
-  Laptop,
   Lightbulb,
   Lock,
   Monitor,
@@ -21,14 +20,18 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import type {
-  LaptopRecord,
-  PersonalDeviceOwnerRole,
-  PersonalDeviceRecord,
-  PersonalDeviceStatus,
-  PersonalDeviceType,
+import {
+  CHASSIS_IMAGES,
+  type LaptopRecord,
+  type PersonalDeviceOwnerRole,
+  type PersonalDeviceRecord,
+  type PersonalDeviceStatus,
+  type PersonalDeviceType,
 } from '../types';
+import desktopGamingImg from '../assets/images/desktop_gaming_pc_1798725762715.jpg';
+import desktopOfficeImg from '../assets/images/desktop_office_pc_1798725763512.jpg';
 import { downloadTextFile } from '../lib/ps/diagnosticAndAgent';
+import { isMobileDevice } from '../lib/storage';
 import {
   OWNER_ROLE_LABELS,
   buildAiPromptForDevice,
@@ -40,10 +43,32 @@ import {
 } from '../lib/personalDevices';
 import { describeLaptopPlainly, getPowerScoreTone } from '../lib/powerAndSoftware';
 
+function getPersonalDevicePhoto(
+  device: PersonalDeviceRecord,
+  powerTotal: number,
+): { src: string; caption: string } {
+  const gpu = device.gpu || '';
+  const isGamingGpu = /(rtx|gtx|radeon\s*(rx|r7|r9|xt)|quadro|intel\s*arc\s*a\d|geforce)/i.test(gpu);
+  if (device.deviceType === 'desktop') {
+    if (isGamingGpu || powerTotal >= 65) {
+      return { src: desktopGamingImg, caption: 'Игровой / мощный ПК' };
+    }
+    return { src: desktopOfficeImg, caption: 'Стационарный ПК' };
+  }
+  if (isGamingGpu || powerTotal >= 65) {
+    return { src: CHASSIS_IMAGES.black_gaming.src, caption: 'Мощный ноутбук' };
+  }
+  if (powerTotal >= 45) {
+    return { src: CHASSIS_IMAGES.silver_ultrabook.src, caption: 'Рабочий ноутбук' };
+  }
+  return { src: CHASSIS_IMAGES.dark_office.src, caption: 'Базовый ноутбук' };
+}
+
 interface MyPcViewProps {
   devices: PersonalDeviceRecord[];
   schoolLaptops: LaptopRecord[];
   onSaveDevice: (device: PersonalDeviceRecord) => void;
+  onImportDevices: (devices: PersonalDeviceRecord[]) => number;
   onDeleteDevice: (id: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
@@ -68,6 +93,7 @@ export function MyPcView({
   devices,
   schoolLaptops,
   onSaveDevice,
+  onImportDevices,
   onDeleteDevice,
   onNotify,
 }: MyPcViewProps) {
@@ -78,6 +104,8 @@ export function MyPcView({
   const [dragOver, setDragOver] = useState(false);
   const [uploadTargetId, setUploadTargetId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const backupImportRef = useRef<HTMLInputElement | null>(null);
+  const isMobile = isMobileDevice();
 
   const openCreateModal = () => {
     setEditor({
@@ -189,6 +217,63 @@ export function MyPcView({
     onNotify('Скачан Мастер ПК — откройте его двойным кликом', 'success');
   };
 
+  const handleExportBackup = () => {
+    if (devices.length === 0) {
+      onNotify('Пока нечего сохранять — добавьте хотя бы одно устройство', 'info');
+      return;
+    }
+    const payload = {
+      type: 'kiberone_my_pc_backup',
+      version: 1,
+      exportedAtIso: new Date().toISOString(),
+      devices,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kiberone-my-pc-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    onNotify(`Файл сохранён (${devices.length} устр.)`, 'success');
+  };
+
+  const handleImportBackupFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      let list: unknown[] | null = null;
+      if (Array.isArray(parsed)) {
+        list = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        const obj = parsed as Record<string, unknown>;
+        if (Array.isArray(obj.devices)) {
+          list = obj.devices;
+        } else if (Array.isArray(obj.personalDevices)) {
+          list = obj.personalDevices;
+        } else if (Array.isArray(obj.laptops) && !obj.devices) {
+          onNotify('Это резервная копия школьных ноутбуков. Загрузите её в разделе «Агент и отчёты».', 'error');
+          return;
+        }
+      }
+      if (!list || list.length === 0) {
+        onNotify('В файле не найдены устройства раздела «Моё ПК».', 'error');
+        return;
+      }
+      const importedCount = onImportDevices(list as PersonalDeviceRecord[]);
+      if (importedCount > 0) {
+        onNotify(`Загружено устройств: ${importedCount}`, 'success');
+      } else {
+        onNotify('Не удалось распознать карточки устройств в файле.', 'error');
+      }
+    } catch {
+      onNotify('Не удалось прочитать файл JSON. Выберите файл, сохранённый кнопкой «Сохранить в файл».', 'error');
+    }
+  };
+
   const handleCopyAiPrompt = async (device: PersonalDeviceRecord) => {
     try {
       const prompt = buildAiPromptForDevice(device, schoolLaptops);
@@ -225,8 +310,19 @@ export function MyPcView({
         onChange={(e) => processReportFiles(e.target.files, uploadTargetId)}
       />
 
+      <input
+        ref={backupImportRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => {
+          void handleImportBackupFile(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+
       {/* Top header */}
-      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <h2 className="text-base sm:text-lg font-semibold text-[#111827]">
             Мастер обслуживания: мой ПК и ноутбуки сотрудников
@@ -240,14 +336,35 @@ export function MyPcView({
             <span>Отдельно от школьных ноутбуков Победа / Монгора</span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-medium bg-[#111827] hover:bg-[#1F2937] text-white transition-colors shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Добавить своё устройство
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportBackup}
+            disabled={devices.length === 0}
+            title="Сохранить список своих ПК в файл для переноса в другой браузер или на телефон"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium bg-white border border-[#E5E7EB] hover:bg-[#F9FAFB] text-[#111827] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4 text-[#2563EB]" />
+            Сохранить в файл
+          </button>
+          <button
+            type="button"
+            onClick={() => backupImportRef.current?.click()}
+            title="Загрузить ранее сохранённый файл .json со своими ПК"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium bg-white border border-[#E5E7EB] hover:bg-[#F9FAFB] text-[#111827] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Upload className="w-4 h-4 text-[#2563EB]" />
+            Загрузить из файла
+          </button>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium bg-[#111827] hover:bg-[#1F2937] text-white transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Добавить своё устройство
+          </button>
+        </div>
       </div>
 
       {/* Compact PC Assistant bar */}
@@ -257,22 +374,30 @@ export function MyPcView({
             <Wrench className="w-4 h-4 text-[#2563EB] shrink-0" />
             <h3 className="text-base font-semibold text-[#111827]">Мастер порядка и ПК для Windows</h3>
           </div>
-          <p className="text-xs sm:text-sm text-[#6B7280]">
-            Проверка, уборка мусора, сортировщик папок, старые и большие файлы, поиск документов и программы без ярлыков — всё с предпросмотром.
-          </p>
-          <div className="flex flex-wrap items-center gap-3 pt-0.5">
-            <button
-              type="button"
-              onClick={handleDownloadMaster}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-[#2563EB] hover:bg-[#1D4ED8] text-white transition-colors cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              Скачать Мастер ПК
-            </button>
-            <span className="text-xs text-[#6B7280]">
-              Запуск двойным кликом · SmartScreen: «Подробнее» → «Выполнить»
-            </span>
-          </div>
+          {isMobile ? (
+            <p className="text-xs sm:text-sm text-[#6B7280] leading-relaxed">
+              Запуск мастера <span className="font-mono">.cmd</span> работает только на компьютере с Windows. С телефона удобно просматривать карточки, переносить список кнопкой <strong>«Загрузить из файла»</strong> выше или загружать готовый <span className="font-mono">report_*.txt</span>.
+            </p>
+          ) : (
+            <>
+              <p className="text-xs sm:text-sm text-[#6B7280]">
+                Проверка ПК, уборка мусора, сортировщик папок, старые и большие файлы, расширенный поиск и удаление программ с очисткой хвостов.
+              </p>
+              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleDownloadMaster}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-[#2563EB] hover:bg-[#1D4ED8] text-white transition-colors cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  Скачать Мастер ПК
+                </button>
+                <span className="text-xs text-[#6B7280]">
+                  Запуск двойным кликом · SmartScreen: «Подробнее» → «Выполнить»
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Drag & Drop upload box */}
@@ -292,7 +417,11 @@ export function MyPcView({
           }`}
         >
           <div className="text-xs font-semibold text-[#111827]">
-            Перетащите <span className="font-mono">report_*.txt</span> с Рабочего стола
+            {isMobile ? (
+              <>Выберите готовый отчёт <span className="font-mono">report_*.txt</span></>
+            ) : (
+              <>Перетащите <span className="font-mono">report_*.txt</span> с Рабочего стола</>
+            )}
           </div>
           <button
             type="button"
@@ -311,16 +440,28 @@ export function MyPcView({
           <Monitor className="w-10 h-10 text-[#9CA3AF] mx-auto" />
           <div className="text-base font-semibold text-[#111827]">Пока нет устройств</div>
           <p className="text-sm text-[#6B7280] max-w-md mx-auto">
-            Запустите «Помощник ПК», перетащите готовый файл <span className="font-mono">report_*.txt</span> выше или добавьте карточку вручную.
+            {isMobile
+              ? 'Загрузите файл резервной копии .json с компьютера, выберите отчёт report_*.txt выше или добавьте карточку вручную.'
+              : <>Запустите «Мастер ПК», перетащите готовый файл <span className="font-mono">report_*.txt</span> выше или загрузите сохранённый <span className="font-mono">.json</span>.</>}
           </p>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Добавить своё устройство
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => backupImportRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F9FAFB] text-[#111827] text-sm font-medium cursor-pointer"
+            >
+              <Upload className="w-4 h-4 text-[#2563EB]" />
+              Загрузить из файла
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Добавить своё устройство
+            </button>
+          </div>
         </div>
       )}
 
@@ -339,7 +480,7 @@ export function MyPcView({
             batteryRuntimeMin: device.batteryRuntimeMin,
           });
           const tone = getPowerScoreTone(advice.power.total);
-          const Icon = device.deviceType === 'laptop' ? Laptop : Monitor;
+          const photo = getPersonalDevicePhoto(device, advice.power.total);
 
           return (
             <section
@@ -348,11 +489,16 @@ export function MyPcView({
             >
               {/* Card Header */}
               <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 pb-4 border-b border-[#F3F4F6]">
-                <div className="flex items-start gap-3.5 min-w-0">
-                  <div className="w-12 h-12 rounded-2xl bg-[#111827] text-white flex items-center justify-center shrink-0">
-                    <Icon className="w-6 h-6" />
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+                  <div className="w-36 sm:w-40 aspect-[4/3] rounded-xl bg-[#EDF0F4] border border-[#E5E7EB] overflow-hidden shrink-0">
+                    <img
+                      src={photo.src}
+                      alt={device.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-lg sm:text-xl font-bold text-[#111827]">
                         {device.name}
@@ -370,8 +516,11 @@ export function MyPcView({
                         {device.status === 'reserve' ? 'В резерве / эталон' : 'В работе'}
                       </span>
                     </div>
-                    <p className="text-xs sm:text-sm text-[#6B7280] mt-1">
+                    <p className="text-xs sm:text-sm text-[#6B7280]">
                       {[device.computerName, device.model, device.os].filter(Boolean).join(' · ')}
+                    </p>
+                    <p className="text-xs font-medium text-[#4B5563]">
+                      {photo.caption}
                     </p>
                   </div>
                 </div>
