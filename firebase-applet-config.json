@@ -1,12 +1,12 @@
 {
-  "projectId": "gen-lang-client-0312959592",
-  "appId": "1:146483926678:web:2870efd614e185a65554b7",
-  "apiKey": "AIzaSyBXsfwggyA8p2_m0a9aaH5Z_Oa83_MwZbk",
-  "authDomain": "gen-lang-client-0312959592.firebaseapp.com",
+  "projectId": "kiberone-pc-monitor",
+  "appId": "1:146261373738:web:458a46f96f624adc80e453",
+  "apiKey": "AIzaSyAHsiSvOrseZzF8HjWExTB8YiWRAW7hlGY",
+  "authDomain": "kiberone-pc-monitor.firebaseapp.com",
   "firestoreDatabaseId": "ai-studio-kiberonepcmonito-e3028261-9a50-40e0-aa4f-b682d800e23a",
-  "storageBucket": "gen-lang-client-0312959592.firebasestorage.app",
-  "messagingSenderId": "146483926678",
+  "storageBucket": "kiberone-pc-monitor.firebasestorage.app",
+  "messagingSenderId": "146261373738",
   "measurementId": "",
-  "oAuthClientId": "146483926678-pp92s97pc80i995ikvq7o4j0c7al7481.apps.googleusercontent.com",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }

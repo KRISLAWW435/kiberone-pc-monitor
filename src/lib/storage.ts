@@ -7,6 +7,7 @@ import type {
   PendingAgentReport,
   SchoolLocation,
   SchoolSettings,
+  SoftwareProfile,
 } from '../types';
 import { generateAgentToken } from './diagnostics';
 
@@ -23,6 +24,7 @@ export interface PersistedState {
   updatedAtIso: string;
   revision?: number;
   deletedLaptopIds?: string[];
+  customSoftwareProfiles?: SoftwareProfile[];
 }
 
 export function createDefaultLocations(): SchoolLocation[] {
@@ -85,6 +87,9 @@ export function loadLocalState(): PersistedState {
         deletedLaptopIds: Array.isArray(parsed.deletedLaptopIds)
           ? Array.from(new Set(parsed.deletedLaptopIds.map(String).filter(Boolean))).slice(-500)
           : [],
+        customSoftwareProfiles: Array.isArray(parsed.customSoftwareProfiles)
+          ? parsed.customSoftwareProfiles.slice(0, 40)
+          : [],
       };
     }
   } catch {
@@ -101,6 +106,7 @@ export function loadLocalState(): PersistedState {
     updatedAtIso: new Date().toISOString(),
     revision: 0,
     deletedLaptopIds: [],
+    customSoftwareProfiles: [],
   };
 }
 

@@ -10,6 +10,29 @@ export type ChassisType = 'dark_office' | 'silver_ultrabook' | 'black_gaming' | 
 
 export type ProgramFit = 'great' | 'ok' | 'slow';
 
+export type SoftwareCategory = 'program' | 'website' | 'game_engine';
+export type CpuTierNeeded = 'basic' | 'mid' | 'high';
+
+export interface SoftwareProfile {
+  id: string;
+  name: string;
+  category: SoftwareCategory;
+  minRamGb: number;
+  recRamGb: number;
+  minSsdFreeGb: number;
+  needsDedicatedGpu: boolean;
+  recommendsDedicatedGpu: boolean;
+  cpuTierNeeded: CpuTierNeeded;
+  isBrowserBased: boolean;
+  summary: string;
+  cpuRequirementText?: string;
+  gpuRequirementText?: string;
+  lessonTips?: string[];
+  dataFreshnessNote?: string;
+  sources?: Array<{ url: string; title?: string }>;
+  isCustom?: boolean;
+}
+
 export type CommandType =
   | 'clean_temp'
   | 'reset_network'
