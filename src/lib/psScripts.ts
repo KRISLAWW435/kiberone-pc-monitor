@@ -11,3 +11,4 @@ export {
   computePinHashHex,
 } from './ps/launcherConfigAndReset';
 export { buildLauncherPs1 } from './ps/launcherApp';
+export { buildSchoolCertManagerCmd } from './ps/schoolCert';

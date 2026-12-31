@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  ShieldCheck,
   Terminal,
   Trash2,
   UploadCloud,
@@ -37,6 +38,7 @@ import {
 import {
   buildDiagnosticPs1,
   buildFolderAgentPs1,
+  buildSchoolCertManagerCmd,
   downloadTextFile,
 } from '../lib/psScripts';
 import { isMobileDevice, supportsDirectoryPicker } from '../lib/storage';
@@ -680,7 +682,7 @@ export function UploadAgentView({
                 )}
               </div>
 
-              {/* Compact Google Remote Desktop Links */}
+              {/* Compact Google Remote Desktop Links + Cert quick link */}
               <div className="pt-3 border-t border-[#F1F5F9] flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-[#64748B] inline-flex items-center gap-1.5">
                   <Monitor className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -706,6 +708,17 @@ export function UploadAgentView({
                     Привязать без входа
                     <ExternalLink className="w-3 h-3" />
                   </a>
+                  {!isMobile && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('settings')}
+                      className="inline-flex items-center gap-1 text-[#15803D] hover:underline font-medium"
+                      title="Создать свой бесплатный сертификат школы для подписи скриптов и программ"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Сертификат школы
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1169,6 +1182,106 @@ export function UploadAgentView({
                   Демо-парк
                 </button>
               </HoverTooltip>
+            </div>
+          </div>
+
+          {/* School Self-Signed Certificate + Full Step-by-Step Guide */}
+          <div className="xl:col-span-2 bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-[#F1F5F9]">
+              <div className="space-y-1">
+                <h3 className="text-sm sm:text-base font-semibold text-[#111827] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0" />
+                  Свой сертификат школы (бесплатная подпись для .ps1 и .exe)
+                </h3>
+                <p className="text-xs text-[#64748B] leading-relaxed">
+                  Позволяет бесплатно подписывать школьные скрипты (<span className="font-mono">.ps1</span>) и будущую <span className="font-mono">.exe</span>-версию «Мастера ПК», чтобы ноутбуки в классах Победа и Монгора узнавали издателя <strong>KIBERone</strong> и не блокировали запуск.
+                </p>
+              </div>
+              {!isMobile ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadTextFile(
+                      'KIBERone-Cert-Manager.cmd',
+                      buildSchoolCertManagerCmd(),
+                      'application/octet-stream',
+                    );
+                    onNotify('Скачан мастер сертификата KIBERone-Cert-Manager.cmd', 'success');
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  Скачать мастер сертификата (.cmd)
+                </button>
+              ) : (
+                <span className="inline-flex items-center px-3 py-1.5 text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded-lg self-start">
+                  Запуск доступен с ПК на Windows
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-1.5">
+                <div className="font-semibold text-[#111827] flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-mono text-[11px] flex items-center justify-center shrink-0">
+                    1
+                  </span>
+                  Создайте сертификат на своём ПК (1 раз)
+                </div>
+                <p className="text-[#475569] leading-relaxed">
+                  Откройте двойным кликом <span className="font-mono">KIBERone-Cert-Manager.cmd</span> → укажите издателя (например, <strong>KIBERone School</strong>), придумайте пароль (от 4 символов) и нажмите <strong>«Создать сертификат и сохранить»</strong>.
+                </p>
+                <p className="text-[#64748B] leading-relaxed">
+                  На Рабочем столе в папке <span className="font-mono">KIBERone_Cert</span> появятся секретный ключ <span className="font-mono">.pfx</span> (храните только у себя!) и публичный файл <span className="font-mono">KIBERone-School-Cert.cer</span>.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-1.5">
+                <div className="font-semibold text-[#111827] flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-mono text-[11px] flex items-center justify-center shrink-0">
+                    2
+                  </span>
+                  Поставьте на школьные ноутбуки (1 раз на класс)
+                </div>
+                <p className="text-[#475569] leading-relaxed">
+                  Скопируйте на флешку или в <span className="font-mono">KIBERone_Sync</span> только два файла: <span className="font-mono">KIBERone-School-Cert.cer</span> и готовый <span className="font-mono">Install-Cert-On-Laptop.cmd</span>. Файл <span className="font-mono">.pfx</span> копировать <strong>нельзя</strong>.
+                </p>
+                <p className="text-[#64748B] leading-relaxed">
+                  Запустите <span className="font-mono">Install-Cert-On-Laptop.cmd</span> на ноутбуках в Победе и Монгоре — сертификат добавится в «Доверенные корневые центры» и «Доверенные издатели».
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-1.5">
+                <div className="font-semibold text-[#111827] flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-mono text-[11px] flex items-center justify-center shrink-0">
+                    3
+                  </span>
+                  Подписывайте скрипты и программы
+                </div>
+                <p className="text-[#475569] leading-relaxed">
+                  В том же окне <span className="font-mono">KIBERone-Cert-Manager.cmd</span> в блоке 3 выберите ваш <span className="font-mono">.pfx</span>, введите пароль и укажите нужные <span className="font-mono">.ps1</span> или <span className="font-mono">.exe</span> файлы.
+                </p>
+                <p className="text-[#64748B] leading-relaxed">
+                  Подпись работает даже без интернета. В свойствах файла сразу появится вкладка «Цифровые подписи» с именем школы.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1.5">
+                <div className="font-semibold text-amber-950 flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 font-mono text-[11px] flex items-center justify-center shrink-0">
+                    !
+                  </span>
+                  Важные ограничения (честно)
+                </div>
+                <ul className="text-amber-900 space-y-1 list-disc list-inside leading-relaxed">
+                  <li>
+                    Обычный <span className="font-mono">.cmd</span>-файл подпись не хранит — подписываются <span className="font-mono">.ps1</span> и собранный <span className="font-mono">.exe</span>.
+                  </li>
+                  <li>
+                    На чужом домашнем ПК (где ваш <span className="font-mono">.cer</span> ещё не установлен) SmartScreen при первом запуске всё равно покажет «Подробнее → Выполнить».
+                  </li>
+                </ul>
+              </div>
             </div>
           </div>
         </div>
